@@ -2,6 +2,9 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
+DEFAULT_PHOTO_ZOOM_DELTA = 0.12
+DEFAULT_PHOTO_PAN_FRACTION = 0.02
+
 
 class ImageTransform(BaseModel, frozen=True):
     """Reach this state over duration seconds, holding the first state initially.

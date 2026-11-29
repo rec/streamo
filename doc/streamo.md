@@ -488,6 +488,10 @@ YouTube supports `update_stream_info` with OAuth credentials.
 
 ### Image transform descriptions
 
+Photos, including images added during a broadcast, slowly zoom and pan by
+default. Custom `image_transforms` control the motion of photos when set.
+Title cards, slates and closing credit pages keep fixed framing.
+
 `image_transforms` is an ordered list of `ImageTransform` descriptions, empty by
 default. Each entry requires a nonnegative `duration` in seconds and has optional
 `offset`, `zoom`, `opacity`, and `rotation` fields, all defaulting to `None`.
@@ -863,7 +867,9 @@ uv run python -m scripts.render \
 
 The renderer starts from black, selects randomly from all media except the immediate predecessor, crossfades
 between scenes, and can overlay a PNG, other supported still image, or rendered
-Markdown title card.
+Markdown title card. Still-image scenes gradually zoom and pan over their
+duration. The exported MP4 includes the photo motion, with fixed framing for the
+opening and recurring title cards.
 
 The complete composition fades to black over the final `--title-fade` seconds
 (default four), including any title overlay. The last frame is black so playback

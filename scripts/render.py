@@ -12,6 +12,8 @@ import tyro
 from pydantic import ValidationError
 from reccy.runtime.process import run_silent
 
+from streamo.image_transform import DEFAULT_PHOTO_PAN_FRACTION, DEFAULT_PHOTO_ZOOM_DELTA
+
 from .media_output import new_media_output
 from .render_plan import (
     BLACK,
@@ -534,13 +536,34 @@ def filter_graph(
 
 
 def normalize_filter(index: int, scene: Scene, config: Render) -> str:
+    motion = (
+        f'format=yuv444p,{image_motion(config, scene.duration)},'
+        if scene.media.is_still and scene.media.path not in (BLACK, config.title_card)
+        else ''
+    )
     return (
-        f'[{index}:v]'
+        f'[{index}:v]{fit_filter(config)}setsar=1,fps={config.work_fps},'
+        f'{motion}format=yuv420p,'
+        f'trim=duration={scene.duration:.6f},setpts=PTS-STARTPTS[v{index}]'
+    )
+
+
+def fit_filter(config: Render) -> str:
+    return (
         f'scale={work_width(config)}:{work_height(config)}:'
         'force_original_aspect_ratio=decrease,'
         f'pad={work_width(config)}:{work_height(config)}:(ow-iw)/2:(oh-ih)/2,'
-        f'setsar=1,fps={config.work_fps},format=yuv420p,'
-        f'trim=duration={scene.duration:.6f},setpts=PTS-STARTPTS[v{index}]'
+    )
+
+
+def image_motion(config: Render, duration: float) -> str:
+    last_frame = max(1, ceil(duration * config.work_fps) - 1)
+    progress = f'min(on/{last_frame},1)'
+    pan = f'{DEFAULT_PHOTO_PAN_FRACTION}*{progress}/zoom'
+    return (
+        f"zoompan=z='1+{DEFAULT_PHOTO_ZOOM_DELTA}*{progress}':"
+        f"x='(iw-iw/zoom)/2+iw*{pan}':y='(ih-ih/zoom)/2+ih*{pan}':"
+        f'd=1:s={work_width(config)}x{work_height(config)}:fps={config.work_fps}'
     )
 
 
@@ -554,12 +577,7 @@ def title_filter(
 ) -> str:
     fade_out_start = max(0.0, event.duration - config.title_fade)
     return (
-        f'[{input_index}:v]'
-        f'scale={work_width(config)}:{work_height(config)}:'
-        'force_original_aspect_ratio=decrease,'
-        f'pad={work_width(config)}:{work_height(config)}:(ow-iw)/2:(oh-ih)/2,'
-        f'fps={config.work_fps},'
-        'format=rgba,'
+        f'[{input_index}:v]{fit_filter(config)}fps={config.work_fps},format=rgba,'
         f'fade=t=in:st=0:d={config.title_fade:.6f}:alpha=1,'
         f'fade=t=out:st={fade_out_start:.6f}:d={config.title_fade:.6f}:alpha=1,'
         f'setpts=PTS-STARTPTS+{event.start if start is None else start:.6f}/TB'

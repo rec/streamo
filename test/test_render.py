@@ -18,6 +18,7 @@ from scripts.render import (
     scene_start_times,
 )
 from scripts.render_plan import (
+    BLACK,
     MAX_XFADE_DURATION,
     Media,
     Render,
@@ -147,6 +148,53 @@ def test_long_render_bounds_ffmpeg_inputs(
     assert max(input_counts) <= render.MAX_RENDER_INPUTS
     assert config.output is not None
     assert config.output.read_bytes() == b'completed render'
+
+
+@pytest.mark.parametrize('role', ['photo', 'opening title', 'recurring title'])
+def test_render_moves_photos_and_keeps_title_cards_fixed(
+    tmp_path: Path, role: str
+) -> None:
+    still = tmp_path / 'still.png'
+    image = Image.new('RGB', (160, 90), 'black')
+    image.paste('white', (50, 28, 110, 62))
+    image.save(still)
+    output = tmp_path / 'motion.mp4'
+    config = Render(
+        inputs=[still],
+        output=output,
+        duration=2,
+        width=160,
+        height=90,
+        fps=30,
+        title_card=None if role == 'photo' else still,
+        title_fade=0.1,
+    )
+    recurring = role == 'recurring title'
+    source = Media(path=BLACK if recurring else still, duration=2, is_still=True)
+    plan = RenderPlan(
+        render=config,
+        scenes=[Scene(media=source, duration=2)],
+        title_events=[TitleEvent(start=0, duration=2)] if recurring else [],
+    )
+
+    render.execute_prepared_plan(config, plan)
+
+    frames = decode_video_frames(output, width=160, height=90)
+    assert len(frames) == 60
+    first_y, first_x = np.nonzero(frames[4, :, :, 0] > 180)
+    last_y, last_x = np.nonzero(frames[-5, :, :, 0] > 180)
+    if role == 'photo':
+        assert np.ptp(last_x) > np.ptp(first_x)
+        assert np.ptp(last_y) > np.ptp(first_y)
+        assert last_x.mean() < first_x.mean() - 1
+        assert last_y.mean() < first_y.mean() - 1
+    else:
+        assert (last_x.min(), last_x.max(), last_y.min(), last_y.max()) == (
+            first_x.min(),
+            first_x.max(),
+            first_y.min(),
+            first_y.max(),
+        )
 
 
 @pytest.mark.parametrize('title_fade', [0.5, 10.0])

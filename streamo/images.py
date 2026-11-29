@@ -7,7 +7,11 @@ import numpy as np
 from PIL import Image, UnidentifiedImageError
 from reccy.runtime.logging import get_logger
 
-from .image_transform import ImageTransform
+from .image_transform import (
+    DEFAULT_PHOTO_PAN_FRACTION,
+    DEFAULT_PHOTO_ZOOM_DELTA,
+    ImageTransform,
+)
 
 LOGGER = get_logger(__name__)
 
@@ -152,14 +156,9 @@ class ImageFrameProducer:
         self.height = height
         self.frame_rate = frame_rate
         # Configured transforms arrive with their optional values resolved.
-        self.transforms = transforms or [
-            ImageTransform(duration=0, opacity=0),
-            ImageTransform(duration=fade_in, opacity=default_opacity),
-            ImageTransform(
-                duration=duration - fade_in - fade_out, opacity=default_opacity
-            ),
-            ImageTransform(duration=fade_out, opacity=0),
-        ]
+        self.transforms = transforms or default_photo_transforms(
+            width, height, duration, fade_in, fade_out, default_opacity
+        )
         self.fit_scale = fit_scale
         self.interval_frames = max(1, round(interval * frame_rate))
         self.transparent = bytes(width * height * 4)
@@ -305,6 +304,34 @@ def image_paths(image_dir: Path) -> list[Path]:
         and p.is_file()
         and p.suffix.lower() in IMAGE_SUFFIXES
     )
+
+
+def default_photo_transforms(
+    width: int,
+    height: int,
+    duration: float,
+    fade_in: float,
+    fade_out: float,
+    opacity: float,
+) -> list[ImageTransform]:
+    transforms = []
+    for interval, elapsed, alpha in (
+        (0, 0, 0),
+        (fade_in, fade_in, opacity),
+        (duration - fade_in - fade_out, duration - fade_out, opacity),
+        (fade_out, duration, 0),
+    ):
+        progress = elapsed / duration if duration else 0
+        pan = -DEFAULT_PHOTO_PAN_FRACTION * progress
+        transforms.append(
+            ImageTransform(
+                duration=interval,
+                zoom=1 + DEFAULT_PHOTO_ZOOM_DELTA * progress,
+                offset=(round(width * pan), round(height * pan)),
+                opacity=alpha,
+            )
+        )
+    return transforms
 
 
 def load_image(

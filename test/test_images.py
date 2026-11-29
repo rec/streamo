@@ -178,6 +178,35 @@ def test_frame_producer_scales_and_centers_image(tmp_path: Path) -> None:
     assert frame.getpixel((3, 3)) == (0, 255, 0, 153)
 
 
+def test_photo_added_during_playback_zooms_and_pans(tmp_path: Path) -> None:
+    producer = ImageFrameProducer(
+        ImageScheduler(tmp_path),
+        width=160,
+        height=90,
+        frame_rate=10,
+        interval=3,
+        duration=2,
+        fade_in=0,
+        fade_out=0,
+    )
+    assert producer.frame() == bytes(160 * 90 * 4)
+    photo = Image.new('RGBA', (160, 90), (0, 0, 0, 0))
+    photo.paste('white', (50, 28, 110, 62))
+    photo.save(tmp_path / 'incoming.png')
+    for _ in range(29):
+        producer.frame()
+    first = Image.frombytes('RGBA', (160, 90), producer.frame()).getbbox()
+    for _ in range(18):
+        frame = producer.frame()
+    last = Image.frombytes('RGBA', (160, 90), frame).getbbox()
+
+    assert first is not None and last is not None
+    assert last[2] - last[0] > first[2] - first[0]
+    assert last[3] - last[1] > first[3] - first[1]
+    assert last[0] + last[2] < first[0] + first[2]
+    assert last[1] + last[3] < first[1] + first[3]
+
+
 def test_frame_producer_fades_and_then_emits_transparency(tmp_path: Path) -> None:
     Image.new('RGBA', (1, 1), (255, 0, 0, 255)).save(tmp_path / 'red.png')
     producer = ImageFrameProducer(

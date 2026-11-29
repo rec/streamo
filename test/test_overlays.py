@@ -12,6 +12,7 @@ from pytest_regressions.image_regression import ImageRegressionFixture
 from reccy.protocol import ipc, rpc
 from test_config import _service
 
+from streamo.closing import ClosingCredits, ClosingSequence, CreditPage
 from streamo.config import Streamo
 from streamo.control import ControlController
 from streamo.image_transform import ImageTransform
@@ -74,6 +75,44 @@ def test_title_layout_and_opaque_full_size_slate(
     image_regression.check(contents.getvalue())
 
 
+def test_closing_cards_keep_fixed_framing(config: Streamo, tmp_path: Path) -> None:
+    path = tmp_path / 'credit-photo.png'
+    photo = Image.new('RGB', (160, 90), 'black')
+    photo.paste('white', (50, 28, 110, 62))
+    photo.save(path)
+    credits = ClosingCredits(
+        pages=[
+            CreditPage(
+                image=path, visible_seconds=3, fade_in_seconds=0.5, fade_out_seconds=0.5
+            ),
+            CreditPage(
+                text='Thank you',
+                visible_seconds=3,
+                fade_in_seconds=0.5,
+                fade_out_seconds=0.5,
+            ),
+        ]
+    )
+    closing = ClosingSequence(credits, tmp_path / 'closing.json')
+    overlays = LiveOverlays(
+        config.model_copy(update={'closing_credits': credits}), set(), closing
+    )
+    with mock.patch.object(
+        closing,
+        'snapshot',
+        side_effect=[
+            {'state': 'running', 'operation_id': 'test', 'elapsed_seconds': t}
+            for t in (1, 3, 5, 7)
+        ],
+    ):
+        first, last, first_text, last_text = (overlays.frame()[0] for _ in range(4))
+
+    assert first_text == last_text
+    assert first == last
+    assert any(first[::4])
+    assert any(first_text[::4])
+
+
 def test_slate_pauses_title_and_photo_timing(config: Streamo) -> None:
     Image.new('RGBA', (160, 90), 'red').save(config.primary_image_dir / 'photo.png')
     config = config.model_copy(
@@ -99,7 +138,27 @@ def test_photos_fill_screen_with_slow_translucent_fades(
     config: Streamo, image_regression: ImageRegressionFixture
 ) -> None:
     Image.new('RGBA', (32, 18), 'red').save(config.primary_image_dir / 'photo.png')
-    overlays = LiveOverlays(config.model_copy(update={'image_interval': 30}), set())
+    overlays = LiveOverlays(
+        config.model_copy(
+            update={
+                'image_interval': 30,
+                'image_transforms': [
+                    ImageTransform(duration=0, opacity=0),
+                    ImageTransform(
+                        duration=config.image_fade, opacity=config.default_opacity
+                    ),
+                    ImageTransform(
+                        duration=config.image_duration
+                        - config.image_fade
+                        - config.image_fade_out,
+                        opacity=config.default_opacity,
+                    ),
+                    ImageTransform(duration=config.image_fade_out, opacity=0),
+                ],
+            }
+        ),
+        set(),
+    )
     frames = [
         Image.frombytes('RGBA', overlays.size, overlays.frame()[0]) for _ in range(81)
     ]
