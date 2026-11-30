@@ -20,7 +20,7 @@ Requires Python 3.13+, FFmpeg, FFprobe, an audio input device or recs, and FFpla
 preview or local display. Live operation uses the same configuration:
 `uv run streamo --config ~/.config/streamo/config.toml`.
 
-Contributor context: [handover](doc/handover.md).
+See the [feature plan](plan/features.md) for remaining work.
 
 Run `uv run pytest` for parallel unit tests. It uses four workers and keeps
 each test file in one worker. Run `uv run pytest -n 0` to reproduce a failure
