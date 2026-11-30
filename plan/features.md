@@ -1,76 +1,23 @@
 # Remaining features for streamO
 
-These features remain unimplemented, in priority order. Unresolved architectural
-choices still require review. Effort is a rough estimate, not a delivery promise.
+## Audio/video alignment
 
-## Implementation order
+Add a startup setting to correct a measured timing offset in both preview and
+publishing. Specify which signal is delayed, the supported range, and the
+latency cost. Supply a flash-and-click fixture to verify the correction.
+Measure local-display and destination delay separately.
 
-| Priority | Feature | Operator benefit | Effort |
-| --- | --- | --- | --- |
-| 6 | Audio/video alignment | Correct a measured timing offset | Medium |
-| 7 | Repeatable rehearsal | Test a show without its venue equipment | Medium |
-| 8 | Visual-bed planning preview | Review selection and timing before a long render | Medium |
+## Repeatable rehearsal
 
-## 6. Audio/video alignment
+Run the production composition and controls with a supplied audio file, a local
+image folder, and seeded image selection. Keep provider and remote image-feed
+access disabled, identify rehearsal in status, and define what happens when
+the audio file ends.
 
-**Problem:** capture and visual sources can have different delays, but there is
-no explicit operator control for correcting a measured offset.
+## Visual-bed planning preview
 
-**First version:** support a startup setting with an unambiguous sign convention,
-such as “delay audio by 150 ms.” State the supported range and latency cost.
-Use the same alignment in preview and published output. Keep live adjustment
-out of the first version unless a show requires it.
-
-Provide a flash-and-click calibration fixture so operators can measure the
-result. Account for local-display and destination playback latency separately;
-one fixed offset cannot remove variable network delay.
-
-**Completion example:** a fixture with a known offset produces aligned events
-after correction, and help makes it clear which signal the setting delays.
-
-## 7. Repeatable rehearsal
-
-**Problem:** local preview avoids provider authorization, but still needs an
-audio device and may poll the configured participant-image feed.
-
-**First version:** add an explicit rehearsal mode using a supplied audio file
-and local image folder, with provider and remote image-feed access disabled.
-Allow a seed for repeatable image selection. Exercise the production composition
-and control paths rather than creating a separate mock renderer.
-
-Keep rehearsal visibly identified in status so a controller cannot mistake it
-for a live broadcast. Define what happens at the end of the audio file. A small
-fixture should be sufficient; do not bundle a large media collection.
-
-**Completion example:** a saved rehearsal reproduces the same title and photo
-sequence on a laptop without the venue's mixer, credentials, or network access.
-
-## 8. Visual-bed planning preview
-
-**Problem:** a saved render plan is reproducible, but TOML and a textual schedule
-are awkward ways to judge visual variety before committing to a long render.
-
-**First version:** generate a contact sheet and timeline from the saved plan,
-showing source names, scene lengths, crossfades, title appearances, and total
-screen time per source. Highlight inputs that never appear. Generate a short,
-low-resolution preview from that same plan when requested.
-
-An optional complete-cycle selection policy could follow if operators want
-guaranteed coverage. Keep the current random selection clearly named and make
-the choice explicit when generating a plan. Do not change a saved plan's scene
-order when previewing or rendering it.
-
-**Completion example:** an operator notices that a source is absent or a title
-overlaps an important scene, edits the plan, and checks the result before the
-full render. Large-render capacity remains a separate measurement task.
-
-## Ownership and limits
-
-Implementation stays within streamO.
-Shared transport or service-lifecycle work belongs in reccy if needed, with
-coordination before touching that repository. Operator UI and cross-application
-cue scheduling belong in showCo. Recording and post-production should build on
-recs rather than introducing another general recording subsystem here.
-
-The existing [operator guide](../doc/streamo.md) describes implemented behavior.
-The features listed here are not yet implemented.
+Generate a contact sheet and timeline from a saved plan, including source
+coverage, scene lengths, transitions, and title appearances. Flag unused
+sources and offer a short, low-resolution preview that preserves scene order.
+Consider an explicit complete-cycle selection option if guaranteed coverage
+is needed.
