@@ -1,4 +1,4 @@
-# streamO
+# 🚰 `streamo`: Stream audio to all services 🚰
 
 streamO sends a stereo audio-device pair, or a local recs audio subscription,
 to a live-streaming destination. It
