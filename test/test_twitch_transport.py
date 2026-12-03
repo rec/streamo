@@ -37,3 +37,13 @@ def test_no_initial_connection_reports_startup_failure(tmp_path: Path) -> None:
     assert transport.failure(0) is None
     assert transport.failure(44) is None
     assert transport.failure(45) == 'Twitch ingest connection did not open'
+
+
+def test_manual_attempt_expires_before_regular_transport_poll(tmp_path: Path) -> None:
+    transport = TwitchTransport(
+        123, 'rtmps://ingest.example/app/key', 0, tmp_path, startup_timeout=0.2
+    )
+
+    assert transport.failure(0) is None
+    assert transport.failure(0.199) is None
+    assert transport.failure(0.2) == 'Twitch ingest connection did not open'

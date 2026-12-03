@@ -257,6 +257,7 @@ def stream(
                         preview_process,
                         local_display,
                         started,
+                        permit,
                     )
                 except AudioFormatChanged:
                     if managed:
@@ -354,6 +355,7 @@ def run_attempt(
     preview_process: subprocess.Popen[bytes] | None,
     local_display: LocalDisplayController | None,
     started: Callable[[], None],
+    permit: LaunchPermit | None = None,
 ) -> tuple[int, bool]:
     state = controller.state
     with ExitStack() as resources:
@@ -424,14 +426,23 @@ def run_attempt(
         state.set_ffmpeg(alive=True)
         started()
         next_display_poll = 0.0
+        next_permit_check = 0.0
         transport = None
         if (
             sys.platform == 'linux'
             and service.service.service == 'twitch'
             and output is not None
         ):
+            transport_options = (
+                {'startup_timeout': permit.startup_timeout, 'disconnect_timeout': 0.0}
+                if permit is not None
+                else {}
+            )
             transport = TwitchTransport(
-                ffmpeg.pid, output.destinations[0].url, time.monotonic()
+                ffmpeg.pid,
+                output.destinations[0].url,
+                time.monotonic(),
+                **transport_options,
             )
         while ffmpeg.poll() is None:
             if controller.closing is not None and controller.closing.tick():
@@ -445,6 +456,20 @@ def run_attempt(
                 state.set_state('stopping')
                 return 0, True
             now = time.monotonic()
+            if (
+                permit is not None
+                and transport is not None
+                and not transport.connected
+                and now >= next_permit_check
+            ):
+                next_permit_check = now + 0.1
+                try:
+                    authorized = read_launch_permit() == permit
+                except ManagedLaunchError:
+                    authorized = False
+                if not authorized:
+                    state.set_state('stopping')
+                    return 0, True
             if transport is not None and (failure := transport.failure(now)):
                 LOGGER.warning('%s while FFmpeg was still running', failure)
                 resources.close()

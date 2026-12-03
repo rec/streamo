@@ -10,23 +10,33 @@ DISCONNECT_SECONDS = 5.0
 
 class TwitchTransport:
     def __init__(
-        self, pid: int, endpoint: str, now: float, proc: Path = Path('/proc')
+        self,
+        pid: int,
+        endpoint: str,
+        now: float,
+        proc: Path = Path('/proc'),
+        *,
+        startup_timeout: float | None = None,
+        disconnect_timeout: float = DISCONNECT_SECONDS,
     ) -> None:
         self.process = proc / str(pid)
         url = urlsplit(endpoint)
         port = url.port or (443 if url.scheme == 'rtmps' else 1935)
         self.port = f'{port:04X}'
         self.probe_after = now
-        self.deadline = now + STARTUP_SECONDS
+        self.deadline = now + (
+            STARTUP_SECONDS if startup_timeout is None else startup_timeout
+        )
         self.connected = False
+        self.disconnect_timeout = disconnect_timeout
 
     def failure(self, now: float) -> str | None:
-        if now < self.probe_after:
+        if now < self.probe_after and (self.connected or now < self.deadline):
             return None
         self.probe_after = now + POLL_SECONDS
         if self._connected():
             self.connected = True
-            self.deadline = now + DISCONNECT_SECONDS
+            self.deadline = now + self.disconnect_timeout
         elif now >= self.deadline:
             return (
                 'Twitch ingest connection dropped'

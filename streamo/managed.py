@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 class LaunchPermit(BaseModel, frozen=True):
     config_sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
     expires_at: float = Field(allow_inf_nan=False)
+    startup_timeout: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class ManagedLaunchError(ValueError):
