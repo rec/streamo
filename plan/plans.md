@@ -19,5 +19,7 @@ the audio file ends.
 Generate a contact sheet and timeline from a saved plan, including source
 coverage, scene lengths, transitions, and title appearances. Flag unused
 sources and offer a short, low-resolution preview that preserves scene order.
-Consider an explicit complete-cycle selection option if guaranteed coverage
-is needed.
+
+## Additional work beyond the prompt
+
+None.
