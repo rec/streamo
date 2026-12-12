@@ -13,7 +13,7 @@ from test_config import _service
 from streamo.config import Streamo
 from streamo.control import ControlController
 from streamo.images import ImageScheduler
-from streamo.moderation import ImageApproval, ImageQueue, ImageReview
+from streamo.moderation import ImageApproval, ImagePreview, ImageQueue, ImageReview
 from streamo.overlays import LiveOverlays
 from streamo.runtime import RuntimeState
 
@@ -51,7 +51,11 @@ def test_unreviewed_images_wait_and_rejection_hides_cached_photo(
     reply = controller.handle_request(
         rpc.Request(
             command='image_review',
-            params={'id': f'incoming/{path.name}', 'decision': 'approved'},
+            params={
+                'id': f'incoming/{path.name}',
+                'revision': overlays.approval.revision(path),
+                'decision': 'approved',
+            },
         )
     )
     assert not isinstance(reply, ipc.Error)
@@ -67,7 +71,11 @@ def test_unreviewed_images_wait_and_rejection_hides_cached_photo(
     reply = controller.handle_request(
         rpc.Request(
             command='image_review',
-            params={'id': f'incoming/{path.name}', 'decision': 'rejected'},
+            params={
+                'id': f'incoming/{path.name}',
+                'revision': overlays.approval.revision(path),
+                'decision': 'rejected',
+            },
         )
     )
     assert not isinstance(reply, ipc.Error)
@@ -87,8 +95,20 @@ def test_existing_and_new_images_require_approval_and_decisions_survive_restart(
     new = tmp_path / 'new.png'
     new.touch()
     assert scheduler.next_image() is None
-    approval.review(ImageReview(id=f'incoming/{old.name}', decision='approved'))
-    approval.review(ImageReview(id=f'incoming/{new.name}', decision='rejected'))
+    approval.review(
+        ImageReview(
+            id=f'incoming/{old.name}',
+            revision=approval.revision(old),
+            decision='approved',
+        )
+    )
+    approval.review(
+        ImageReview(
+            id=f'incoming/{new.name}',
+            revision=approval.revision(new),
+            decision='rejected',
+        )
+    )
     assert scheduler.next_image() == old
     restored = ImageApproval(tmp_path, required=True)
     assert restored.allows(old)
@@ -125,9 +145,21 @@ def test_trusted_directories_ignore_incoming_decisions_for_duplicate_names(
     assert scheduler.path_for_id('trusted/2/photo.png') == trusted[1]
     assert scheduler.next_image() in trusted
 
-    approval.review(ImageReview(id='incoming/photo.png', decision='approved'))
+    approval.review(
+        ImageReview(
+            id='incoming/photo.png',
+            revision=approval.revision(incoming),
+            decision='approved',
+        )
+    )
     assert scheduler.next_image() == incoming
-    approval.review(ImageReview(id='incoming/photo.png', decision='rejected'))
+    approval.review(
+        ImageReview(
+            id='incoming/photo.png',
+            revision=approval.revision(incoming),
+            decision='rejected',
+        )
+    )
     assert all(approval.allows(p) for p in trusted)
     assert not approval.allows(incoming)
 
@@ -189,7 +221,11 @@ def test_failed_persistence_does_not_approve_an_image(tmp_path: Path) -> None:
     ):
         with pytest.raises(OSError, match='disk full'):
             approval.review(
-                ImageReview(id=f'incoming/{path.name}', decision='approved')
+                ImageReview(
+                    id=f'incoming/{path.name}',
+                    revision=approval.revision(path),
+                    decision='approved',
+                )
             )
     assert not approval.allows(path)
     assert not ImageApproval(tmp_path, required=True).allows(path)
@@ -219,6 +255,29 @@ def test_review_commands_reject_invalid_requests(
 ) -> None:
     response = controller.handle_request(rpc.Request(command=command, params=params))
     assert isinstance(response, ipc.Error)
+
+
+@pytest.mark.parametrize('decision', ['approved', 'rejected'])
+def test_replacement_does_not_inherit_review(
+    controller: ControlController, decision: str
+) -> None:
+    assert controller.overlays is not None
+    approval = controller.overlays.approval
+    path = controller.image_dir / 'photo.png'
+    Image.new('RGB', (8, 8), 'red').save(path)
+    preview = approval.preview(ImagePreview(id='incoming/photo.png'))
+    review = ImageReview.model_validate(
+        {'id': preview['id'], 'revision': preview['revision'], 'decision': decision}
+    )
+    approval.review(review)
+    controller.handle_request(rpc.Request(command='remove_last_image'))
+    Image.new('RGB', (8, 8), 'blue').save(path)
+    with pytest.raises(ValueError, match='changed'):
+        approval.review(review)
+    assert not approval.allows(path)
+    assert ImageApproval(controller.image_dir, True).queue(ImageQueue())['images'] == [
+        {'id': 'incoming/photo.png', 'state': 'pending'}
+    ]
 
 
 def test_automatic_acceptance_is_default(tmp_path: Path) -> None:

@@ -91,12 +91,32 @@ def test_capture_failure_is_reported_and_retried(tmp_path: Path) -> None:
             second.start.assert_called_once()
 
 
+def test_capture_drains_multiple_blocks_per_tick(tmp_path: Path) -> None:
+    with (tmp_path / 'output').open('w+b', buffering=0) as output:
+        state = RuntimeState()
+        audio = AudioCapture('unused', 1, 192000, output, state)
+        audio.capture = mock.Mock(active=True)
+        block = np.full((1024, 2), 0.25, dtype=np.float32)
+        for _ in range(96):
+            for _ in range(2):
+                audio.callback(block, len(block), None, '')
+            audio.update()
+        assert state.snapshot()['audio_dropped_frames'] == 0
+        output.seek(0)
+        samples = np.frombuffer(output.read(), dtype=np.float32).reshape(-1, 2)
+        assert samples.shape == (192 * 1024, 2)
+        assert np.all(samples == 0.25)
+        with wave.open(str(tmp_path / 'capture.wav'), 'wb') as recording:
+            recording.setparams((2, 2, 48000, 0, 'NONE', 'not compressed'))
+            recording.writeframes((samples[::4] * 32767).astype('<i2').tobytes())
+
+
 def test_partial_writes_preserve_sample_alignment(tmp_path: Path) -> None:
     with (tmp_path / 'output').open('wb') as output:
         audio = AudioCapture('unused', 1, 48000, output, RuntimeState())
         audio.capture = mock.Mock(active=True)
         audio.pending = b'abcdefgh'
-        with mock.patch('streamo.audio.os.write', return_value=3):
+        with mock.patch('streamo.audio.os.write', side_effect=[3, BlockingIOError()]):
             audio.update()
         assert audio.pending == b'defgh'
 

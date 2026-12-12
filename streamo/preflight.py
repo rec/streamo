@@ -10,6 +10,7 @@ import sounddevice
 import tyro
 from PIL import Image
 from pydantic import BaseModel, ValidationError, computed_field
+from reccy.protocol import rpc
 
 from .composition import AUDIO_CODECS, VIDEO_CODECS
 from .config import Streamo
@@ -17,7 +18,7 @@ from .daemon import load_config
 from .providers import ServiceCapability, adapter_for
 from .recs_input import RecsConnection
 from .twitch_api import TwitchApiError
-from .video_probe import VideoProbe, VideoProbeError
+from .video_probe import VideoProbeError
 
 
 class Check(BaseModel, frozen=True):
@@ -211,7 +212,7 @@ def check_recs_audio(config: Streamo) -> list[Check]:
                     detail='recs control endpoint is writable by other users',
                 )
             ]
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, rpc.RemoteError) as error:
         return [
             Check(
                 name='recs_input',
@@ -253,15 +254,13 @@ def check_recs_audio(config: Streamo) -> list[Check]:
 
 def check_media(config: Streamo) -> list[Check]:
     checks: list[Check] = []
-    if (expected := config.streaming_service.encoding.video) is None:
+    if config.streaming_service.encoding.video is None:
         checks.append(Check(name='video', status='skipped', detail='Audio-only output'))
     else:
         assert config.video is not None
         try:
-            media = VideoProbe.read(config.video)
-            video = media.video()
-            if not config.allow_scaling:
-                video.validate_format(config.video, expected)
+            media = config.validate_movie()
+            assert media is not None
         except VideoProbeError as error:
             checks.append(Check(name='video', status='fail', detail=str(error)))
         else:
@@ -272,27 +271,23 @@ def check_media(config: Streamo) -> list[Check]:
         checks.append(
             Check(name='title_card', status='skipped', detail='Overlays disabled')
         )
-    elif config.title_card is None:
-        checks.append(
-            Check(
-                name='title_card', status='skipped', detail='No title card configured'
-            )
-        )
     else:
         try:
-            with Image.open(config.title_card) as image:
-                image.load()
-                detail = f'{image.format}: {image.width}x{image.height}'
+            config.validate_graphics()
         except (OSError, ValueError, Image.DecompressionBombError) as error:
             checks.append(
                 Check(
                     name='title_card',
                     status='fail',
-                    detail=f'Could not decode title card ({type(error).__name__})',
+                    detail=f'Cannot prepare titles or credits: {error}',
                 )
             )
         else:
-            checks.append(Check(name='title_card', status='pass', detail=detail))
+            checks.append(
+                Check(
+                    name='title_card', status='pass', detail='Titles and credits ready'
+                )
+            )
     return checks
 
 

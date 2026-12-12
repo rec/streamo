@@ -3,6 +3,31 @@
 import errno
 import socket
 import ssl
+import time
+from http.client import HTTPException, HTTPResponse
+
+
+class ResponseTooLarge(OSError):
+    pass
+
+
+def read_response(response: HTTPResponse, limit: int = 1024 * 1024) -> bytes:
+    """Limit bytes and elapsed time even when a peer trickles a response."""
+    deadline = time.monotonic() + 10
+    data = bytearray()
+    try:
+        while time.monotonic() < deadline:
+            block = response.read1(min(65536, limit + 1 - len(data)))
+            if not block:
+                if getattr(response, 'length', None):
+                    raise OSError('Incomplete HTTP response')
+                return bytes(data)
+            data.extend(block)
+            if len(data) > limit:
+                raise ResponseTooLarge('HTTP response too large')
+    except HTTPException as error:
+        raise OSError('Invalid HTTP response') from error
+    raise TimeoutError('HTTP response deadline exceeded')
 
 
 def check_internet_connection() -> str:

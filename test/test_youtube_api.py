@@ -107,7 +107,6 @@ def test_prepare_updates_binds_and_returns_api_ingest() -> None:
         'cdn': {
             'ingestionType': 'rtmp',
             'ingestionInfo': {
-                'ingestionAddress': 'rtmp://a.rtmp.youtube.com/live2',
                 'rtmpsIngestionAddress': 'rtmps://a.rtmps.youtube.com/live2',
                 'streamName': 'secret-stream-name',
             },
@@ -121,14 +120,14 @@ def test_prepare_updates_binds_and_returns_api_ingest() -> None:
         (200, {}),
     )
 
-    ingest, remote_ids = api.prepare(
+    prepared = api.prepare(
         youtube_service(), StreamMetadata(title='New title', privacy='private')
     )
 
+    ingest = prepared.ingest
     assert isinstance(ingest, RtmpIngest)
     assert ingest.server_url == 'rtmps://a.rtmps.youtube.com/live2'
     assert ingest.stream_key == SecretStr('secret-stream-name')
-    assert remote_ids == {'stream_id': 'stream-1', 'broadcast_id': 'broadcast-1'}
     update = json.loads(transport.requests[2].body or b'{}')
     assert update['snippet']['title'] == 'New title'
     assert update['status']['privacyStatus'] == 'private'
@@ -166,7 +165,12 @@ def test_prepare_builds_hls_upload_template_from_api_ingest() -> None:
         (200, {}),
     )
 
-    ingest, _ = api.prepare(service, StreamMetadata())
+    incompatible, _, transport = api_with((200, {'items': [stream]}))
+    with pytest.raises(ValueError, match='mpegts'):
+        incompatible.prepare(youtube_service(), StreamMetadata())
+    assert [r.method for r in transport.requests] == ['GET']
+    ingest = api.prepare(service, StreamMetadata()).ingest
+    assert ingest is not None
 
     assert ingest.protocol == 'hls'
     assert ingest.upload_url == (

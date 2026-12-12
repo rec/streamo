@@ -1,5 +1,5 @@
+import sys
 import threading
-import time
 from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
@@ -80,18 +80,29 @@ class Streamo(Reccy, frozen=True):
         from . import control, streamer
 
         self.validate_media()
-        service_adapter = (
-            GenericServiceAdapter(self.streaming_service)
-            if preview
-            else adapter_for(self.streaming_service)
-        )
+        try:
+            service_adapter = (
+                GenericServiceAdapter(self.streaming_service)
+                if preview
+                else adapter_for(self.streaming_service)
+            )
+        except ValueError as error:
+            raise StartupError(
+                f'Cannot load {self.streaming_service.name} credentials'
+            ) from error
+        try:
+            closing = ClosingSequence(
+                self.resolved_closing_credits, self.closing_state_path
+            )
+        except ValueError as error:
+            raise StartupError(
+                f'Invalid closing state in {self.closing_state_path}'
+            ) from error
         controller = control.ControlController(
             state=RuntimeState(self.health_warnings),
             image_dir=self.incoming_image_dir,
             service=None if preview else service_adapter,
-            closing=ClosingSequence(
-                self.resolved_closing_credits, self.closing_state_path
-            ),
+            closing=closing,
         )
         controller.state.configure_service(service_adapter)
         if preview:
@@ -128,11 +139,8 @@ class Streamo(Reccy, frozen=True):
                         or f'ffmpeg exited with {returncode}'
                     )
                 )
-            if controller.closing is not None and (
-                controller.closing.snapshot()['state'] == 'completed'
-            ):
-                while not streamer.should_stop(controller):
-                    time.sleep(0.1)
+            if controller.closing is not None and controller.closing.completed_here:
+                controller.stop_requested.wait()
             return returncode
         finally:
             if image_feed_poller is not None:
@@ -140,18 +148,28 @@ class Streamo(Reccy, frozen=True):
             self.close()
 
     def validate_media(self, *, check_cadence: bool = False) -> None:
+        self.validate_movie(check_cadence=check_cadence)
+        self.validate_graphics()
+
+    def validate_movie(self, *, check_cadence: bool = False) -> VideoProbe | None:
         if (expected := self.streaming_service.encoding.video) is not None:
             if self.video is None or not self.video.is_file():
                 raise VideoProbeError(f'Video file is unavailable: {self.video}')
-            if self.allow_scaling:
-                with self.video.open('rb'):
-                    pass
-            else:
-                video = VideoProbe.read(self.video).video()
+            media = VideoProbe.read(self.video)
+            video = media.video()
+            if not self.allow_scaling:
                 video.validate_format(self.video, expected)
                 if check_cadence:
                     validate_cadence(self.video, video, expected)
-        if self.live_overlays and self.title_card is not None:
+            return media
+        return None
+
+    def validate_graphics(self) -> None:
+        if not self.live_overlays or self.streaming_service.encoding.video is None:
+            return
+        if sys.platform == 'win32':
+            raise ValueError('Windows requires live_overlays = false for video')
+        if self.title_card is not None:
             with Image.open(self.title_card) as image:
                 image.load()
         if self.resolved_closing_credits is not None:
@@ -368,6 +386,10 @@ class Streamo(Reccy, frozen=True):
         return self.closing_credits or DEFAULT_CREDITS
 
     model_config = ConfigDict(hide_input_in_errors=True, extra='forbid')
+
+
+class StartupError(ValueError):
+    pass
 
 
 def parse_image_dir_weights(value: str | list[int]) -> list[int]:

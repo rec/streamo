@@ -7,6 +7,7 @@ from unittest import mock
 import numpy as np
 import pytest
 from pydantic import ValidationError
+from reccy.protocol import ipc, rpc
 from recs.base.audio_stream import AudioHeader, AudioSubscription
 from recs.daemon import instances
 
@@ -238,6 +239,12 @@ def test_preflight_reports_intentional_pause_and_forwarding_availability(
         rpc_server.state = 'connected'
     assert preflight.check_audio(config, probe_device=False)[0].status == expected
     assert 'subscribe_audio' not in rpc_server.commands
+
+
+def test_preflight_returns_a_check_when_recs_refuses(config: Streamo) -> None:
+    refusal = rpc.RemoteError(ipc.Error(type='error', message='busy'))
+    with mock.patch.object(RecsConnection, 'inspect', side_effect=refusal):
+        assert preflight.check_recs_audio(config)[0].status == 'fail'
 
 
 def test_connection_verifies_instance_selection_and_format(
@@ -513,6 +520,8 @@ def test_unexpected_outage_sends_timed_silence_then_stops_at_30_seconds(
             assert len(result) == 48_000
             assert np.all(result == 0)
             write_wav(tmp_path / 'outage.wav', result)
+            assert state.snapshot()['last_audio_at'] is None
+            assert state.snapshot()['audio_input']['connected'] is False
             clock[0] = 129.99
             audio.update()
             clock[0] = 130.0
@@ -648,7 +657,6 @@ def test_stream_waits_for_fresh_recs_samples_before_publishing(
     else:
         assert result == 1
         service.prepare.assert_not_called()
-        service.output.assert_not_called()
         attempt.assert_not_called()
         assert 'No fresh recs audio' in controller.state.snapshot()['publish_error']
 

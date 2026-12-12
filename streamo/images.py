@@ -1,9 +1,10 @@
 import random
+import threading
+from io import BytesIO
 from math import cos, sin
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import numpy as np
 from PIL import Image, UnidentifiedImageError
 from reccy.runtime.logging import get_logger
 
@@ -14,6 +15,7 @@ from .image_transform import (
 )
 
 LOGGER = get_logger(__name__)
+IMAGE_PUBLICATION_LOCK = threading.RLock()
 
 if TYPE_CHECKING:
     from .moderation import ImageApproval
@@ -66,11 +68,17 @@ class ImageScheduler:
         if new_session:
             self.randomizer.shuffle(new_session)
             self.session_paths.update(new_session)
-            for directory in self.image_dirs:
-                paths = [p for p in new_session if p.parent == directory]
-                if paths:
-                    self.unseen_session.setdefault(directory, []).extend(paths)
-        if unseen := {p for paths in self.unseen_session.values() for p in paths}:
+            arrivals: dict[Path, list[Path]] = {}
+            for path in new_session:
+                arrivals.setdefault(path.parent, []).append(path)
+            for directory, paths in arrivals.items():
+                self.unseen_session.setdefault(directory, [])[:0] = reversed(paths)
+        return self.choose_image(current)
+
+    def choose_image(self, current: set[Path]) -> Path | None:
+        if unseen := {
+            p for paths in self.unseen_session.values() for p in paths if p in current
+        }:
             return self.next_from(unseen, self.unseen_session)
         if not current:
             return None
@@ -105,17 +113,25 @@ class ImageScheduler:
         return directory / name
 
     def next_from(self, paths: set[Path], pending: dict[Path, list[Path]]) -> Path:
-        directories = [d for d in self.image_dirs if any(p.parent == d for p in paths)]
+        grouped: dict[Path, set[Path]] = {}
+        for path in paths:
+            grouped.setdefault(path.parent, set()).add(path)
+        directories = [d for d in self.image_dirs if d in grouped]
         weights = [
-            self.directory_weights[self.image_dirs.index(d)] for d in directories
+            w
+            for d, w in zip(self.image_dirs, self.directory_weights, strict=True)
+            if d in grouped
         ]
         directory = self.choose_directory(directories, weights)
-        directory_paths = {p for p in paths if p.parent == directory}
+        directory_paths = grouped[directory]
         directory_pending = pending.setdefault(directory, [])
+        while directory_pending and directory_pending[-1] not in directory_paths:
+            directory_pending.pop()
         if not directory_pending:
             directory_pending.extend(sorted(directory_paths))
             self.randomizer.shuffle(directory_pending)
-        return directory_pending.pop(0)
+            directory_pending.reverse()
+        return directory_pending.pop()
 
     def choose_directory(self, directories: list[Path], weights: list[int]) -> Path:
         selection = self.randomizer.randrange(sum(weights))
@@ -161,7 +177,6 @@ class ImageFrameProducer:
         )
         self.fit_scale = fit_scale
         self.interval_frames = max(1, round(interval * frame_rate))
-        self.transparent = bytes(width * height * 4)
         self.current_path: Path | None = None
         self.current_image: Image.Image | None = None
         self.next_path: Path | None = None
@@ -169,7 +184,7 @@ class ImageFrameProducer:
         self.frame_index = -1
         self.visible_id: str | None = None
 
-    def frame(self) -> bytes:
+    def frame(self) -> Image.Image | None:
         if not self.paused:
             self.frame_index = (self.frame_index + 1) % self.interval_frames
             if self.frame_index == 0:
@@ -177,7 +192,7 @@ class ImageFrameProducer:
                 self.next_path = self.scheduler.next_image()
         if self.current_image is None or not self.eligible(self.current_path):
             self.visible_id = None
-            return self.transparent
+            return None
         elapsed = self.frame_index / self.frame_rate
         previous = self.transforms[0]
         for transform in self.transforms:
@@ -188,7 +203,7 @@ class ImageFrameProducer:
             previous = transform
         else:
             self.visible_id = None
-            return self.transparent
+            return None
 
         start_opacity = previous.opacity
         end_opacity = transform.opacity
@@ -196,7 +211,7 @@ class ImageFrameProducer:
         opacity = start_opacity + (end_opacity - start_opacity) * fraction
         if opacity <= 0:
             self.visible_id = None
-            return self.transparent
+            return None
         start_offset = previous.offset or (0, 0)
         end_offset = transform.offset or (0, 0)
         offset = tuple(
@@ -235,7 +250,12 @@ class ImageFrameProducer:
         )
         assert self.current_path is not None
         self.visible_id = self.scheduler.id_for(self.current_path)
-        return faded_frame(np.asarray(image, dtype=np.uint8), opacity)
+        if opacity < 1:
+            alpha = round(opacity * 255)
+            image.putalpha(
+                image.getchannel('A').point([i * alpha // 255 for i in range(256)])
+            )
+        return image
 
     def skip(self) -> None:
         self.current_image = None
@@ -268,19 +288,26 @@ class ImageFrameProducer:
 
     def next_frame_image(self) -> Image.Image | None:
         self.current_path = None
-        attempted: set[Path] = set()
         path = (
             self.next_path
             if self.eligible(self.next_path)
             else self.scheduler.next_image()
         )
         self.next_path = None
+        candidates = self.scheduler.known.copy()
         while path is not None:
-            if path in attempted:
-                return None
-            attempted.add(path)
+            candidates.discard(path)
             try:
-                with Image.open(path) as source:
+                approval = self.scheduler.approval
+                source_path: Path | BytesIO = path
+                if approval is not None and path.parent == approval.image_dir:
+                    with IMAGE_PUBLICATION_LOCK:
+                        contents = path.read_bytes()
+                    if not approval.allows(path, contents):
+                        path = self.scheduler.choose_image(candidates)
+                        continue
+                    source_path = BytesIO(contents)
+                with Image.open(source_path) as source:
                     image = source.convert('RGBA')
                 self.current_path = path
                 return image
@@ -290,20 +317,21 @@ class ImageFrameProducer:
                 Image.DecompressionBombError,
             ) as error:
                 LOGGER.error('Could not load image %s: %s', path, error)
-            path = self.scheduler.next_image()
+            path = self.scheduler.choose_image(candidates)
         return None
 
 
 def image_paths(image_dir: Path) -> list[Path]:
     if not image_dir.exists():
         return []
-    return sorted(
-        p
-        for p in image_dir.iterdir()
-        if not p.name.startswith('.')
-        and p.is_file()
-        and p.suffix.lower() in IMAGE_SUFFIXES
-    )
+    with IMAGE_PUBLICATION_LOCK:
+        return sorted(
+            p
+            for p in image_dir.iterdir()
+            if not p.name.startswith('.')
+            and p.is_file()
+            and p.suffix.lower() in IMAGE_SUFFIXES
+        )
 
 
 def default_photo_transforms(
@@ -335,8 +363,8 @@ def default_photo_transforms(
 
 
 def load_image(
-    path: Path, width: int, height: int, *, upscale: bool = False
-) -> np.ndarray:
+    path: Path | BytesIO, width: int, height: int, *, upscale: bool = False
+) -> Image.Image:
     with Image.open(path) as source:
         image = source.convert('RGBA')
     if upscale:
@@ -350,16 +378,7 @@ def load_image(
     canvas = Image.new('RGBA', (width, height))
     position = ((width - image.width) // 2, (height - image.height) // 2)
     canvas.alpha_composite(image, position)
-    return np.asarray(canvas, dtype=np.uint8)
-
-
-def faded_frame(image: np.ndarray, opacity: float) -> bytes:
-    if opacity >= 1:
-        return image.tobytes()
-    frame = image.copy()
-    alpha = frame[:, :, 3].astype(np.uint16)
-    frame[:, :, 3] = (alpha * round(opacity * 255) // 255).astype(np.uint8)
-    return frame.tobytes()
+    return canvas
 
 
 IMAGE_SUFFIXES = {'.gif', '.jpeg', '.jpg', '.png', '.webp'}

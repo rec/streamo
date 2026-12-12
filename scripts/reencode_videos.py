@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 import sys
-from math import isfinite
 from pathlib import Path
-from subprocess import CalledProcessError
-from typing import Annotated, cast
+from typing import Annotated
 
 import tyro
 from pydantic import BaseModel
@@ -11,7 +9,7 @@ from reccy.configuration import units
 from reccy.configuration.tyro import unit_spec
 from reccy.runtime.process import run_silent
 
-from .media_output import new_media_output
+from .media_output import new_media_output, probe_duration
 
 DEFAULT_MAX_BITRATE_KBPS = 1200
 DEFAULT_SOURCE_RATIO = 0.8
@@ -114,31 +112,8 @@ def target_bitrate_kbps(
     max_bitrate_kbps: int = DEFAULT_MAX_BITRATE_KBPS,
     source_ratio: float = DEFAULT_SOURCE_RATIO,
 ) -> int:
-    source_kbps = video.stat().st_size * 8 / duration(video) / 1000
+    source_kbps = video.stat().st_size * 8 / probe_duration(video) / 1000
     return max(1, min(max_bitrate_kbps, int(source_kbps * source_ratio)))
-
-
-def duration(video: Path) -> float:
-    try:
-        result = run_silent(
-            [
-                'ffprobe',
-                '-v',
-                'error',
-                '-show_entries',
-                'format=duration',
-                '-of',
-                'default=nokey=1:noprint_wrappers=1',
-                video.as_posix(),
-            ],
-            text=True,
-        )
-        seconds = float(cast(str, result.stdout).strip())
-    except (CalledProcessError, OSError, ValueError):
-        sys.exit(f'{video}: could not determine video duration')
-    if not isfinite(seconds) or seconds <= 0:
-        sys.exit(f'{video}: video duration must be finite and positive')
-    return seconds
 
 
 if __name__ == '__main__':

@@ -3,10 +3,9 @@ import json
 import sys
 import tempfile
 import tomllib
-from math import ceil, isfinite
+from math import ceil
 from pathlib import Path
 from subprocess import PIPE, CalledProcessError, Popen
-from typing import cast
 
 import tyro
 from pydantic import ValidationError
@@ -14,7 +13,7 @@ from reccy.runtime.process import run_silent
 
 from streamo.image_transform import DEFAULT_PHOTO_PAN_FRACTION, DEFAULT_PHOTO_ZOOM_DELTA
 
-from .media_output import new_media_output
+from .media_output import new_media_output, probe_duration
 from .render_plan import (
     BLACK,
     Media,
@@ -286,31 +285,6 @@ def probe_media(path: Path, still_duration: float) -> Media:
     if duration <= 0:
         sys.exit(f'{path} has no positive duration')
     return Media(path=path, duration=duration, is_still=is_still)
-
-
-def probe_duration(path: Path) -> float:
-    try:
-        result = run_silent(
-            [
-                'ffprobe',
-                '-v',
-                'error',
-                '-select_streams',
-                'v:0',
-                '-show_entries',
-                'format=duration',
-                '-of',
-                'default=nokey=1:noprint_wrappers=1',
-                path.as_posix(),
-            ],
-            text=True,
-        )
-        duration = float(cast(str, result.stdout).strip())
-    except (CalledProcessError, OSError, ValueError):
-        sys.exit(f'{path}: could not determine video duration')
-    if not isfinite(duration) or duration <= 0:
-        sys.exit(f'{path}: video duration must be finite and positive')
-    return duration
 
 
 def print_render_schedule(config: Render, plan: RenderPlan) -> None:

@@ -78,12 +78,27 @@ def test_accept_loop_moves_preview_and_original(tmp_path: Path) -> None:
     video.write_text('original')
     preview.write_text('looped')
 
-    preview_loops.accept_loop(video, preview)
+    preview_loops.loop_videos.archive_loop(video, preview)
 
     assert (tmp_path / 'loops' / 'movie-looped.mp4').read_text() == 'looped'
     assert (tmp_path / 'originals' / 'movie.mp4').read_text() == 'original'
     assert not video.exists()
     assert not preview.exists()
+
+
+def test_archive_collision_preserves_both_originals(tmp_path: Path) -> None:
+    video = tmp_path / 'movie.mp4'
+    preview = tmp_path / 'preview.mp4'
+    video.write_text('new')
+    preview.write_text('loop')
+    original = tmp_path / 'originals' / video.name
+    original.parent.mkdir()
+    original.write_text('old')
+    with pytest.raises(FileExistsError):
+        preview_loops.loop_videos.archive_loop(video, preview)
+    assert original.read_text() == 'old'
+    assert video.read_text() == 'new'
+    assert not (tmp_path / 'loops/movie-looped.mp4').exists()
 
 
 def test_preview_loop_prints_controls_before_preview(

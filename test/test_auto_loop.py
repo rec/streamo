@@ -79,11 +79,9 @@ def test_auto_loop_uses_configured_threshold(
     monkeypatch.setattr(auto_loop, 'endpoint_difference', lambda video: 12.0)
 
     def write_loop(video: Path, output: Path) -> None:
-        output.parent.mkdir()
         output.touch()
 
     monkeypatch.setattr(auto_loop, 'write_loop', write_loop)
-    monkeypatch.setattr(auto_loop, 'move_original', lambda video: video)
 
     auto_loop.auto_loop(video, threshold=10.0)
 
@@ -95,9 +93,9 @@ def test_auto_loop_default_threshold_accepts_ten() -> None:
 
 
 def test_only_generated_suffix_counts_as_named_loop() -> None:
-    assert auto_loop.is_named_loop(Path('movie-looped.mp4'))
-    assert not auto_loop.is_named_loop(Path('unlooped.mp4'))
-    assert not auto_loop.is_named_loop(Path('looped-movie.mp4'))
+    assert auto_loop.loop_videos.is_named_loop(Path('movie-looped.mp4'))
+    assert not auto_loop.loop_videos.is_named_loop(Path('unlooped.mp4'))
+    assert not auto_loop.loop_videos.is_named_loop(Path('looped-movie.mp4'))
 
 
 def test_auto_loop_leaves_looped_names_in_place(

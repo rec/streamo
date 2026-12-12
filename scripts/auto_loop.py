@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-import shutil
 import sys
+import tempfile
 from pathlib import Path
 from subprocess import CalledProcessError
 from typing import Annotated, cast
@@ -11,7 +11,6 @@ from pydantic import BaseModel
 from reccy.runtime.process import run_silent
 
 from . import loop_videos
-from .media_output import new_media_output
 
 FRAME_SIZE = 64
 FRAME_CHANNELS = 3
@@ -33,7 +32,7 @@ def main() -> None:
 
 
 def auto_loop(video: Path, *, threshold: float = DEFAULT_THRESHOLD) -> None:
-    if is_named_loop(video):
+    if loop_videos.is_named_loop(video):
         print(f'Leaving possible loop in place: {video}')
         return
     if not video.exists():
@@ -45,16 +44,19 @@ def auto_loop(video: Path, *, threshold: float = DEFAULT_THRESHOLD) -> None:
         print(f'Leaving possible loop in place: {video} ({difference:.1f})')
         return
 
-    for target in (looped_output(video), video.parent / 'originals' / video.name):
+    for target in (
+        loop_videos.looped_output(video),
+        video.parent / 'originals' / video.name,
+    ):
         if target.exists():
             sys.exit(f'{target} already exists')
     print(f'Looping file with differing sampled endpoints: {video} ({difference:.1f})')
-    write_loop(video, looped_output(video))
-    move_original(video)
-
-
-def is_named_loop(video: Path) -> bool:
-    return video.stem.lower().endswith('-looped')
+    with tempfile.TemporaryDirectory(
+        dir=video.parent, prefix='.streamo-loop-'
+    ) as directory:
+        preview = Path(directory) / loop_videos.looped_path(video).name
+        write_loop(video, preview)
+        loop_videos.archive_loop(video, preview)
 
 
 def endpoint_difference(video: Path) -> float:
@@ -110,10 +112,6 @@ def mean_difference(first: np.ndarray, last: np.ndarray) -> float:
     return float(np.abs(first.astype(np.int16) - last.astype(np.int16)).mean())
 
 
-def looped_output(video: Path) -> Path:
-    return video.parent / 'loops' / loop_videos.looped_path(video).name
-
-
 def write_loop(video: Path, output: Path) -> None:
     output.parent.mkdir(exist_ok=True)
     print(f'Counting frames in {video}...')
@@ -121,19 +119,7 @@ def write_loop(video: Path, output: Path) -> None:
     if frame_count < 3:
         sys.exit(f'{video} has fewer than 3 frames')
     print(f'Writing loop to {output}...')
-    with new_media_output(output) as temporary:
-        run_silent(loop_videos.ffmpeg_command(video, temporary, frame_count))
-
-
-def move_original(video: Path) -> Path:
-    originals = video.parent / 'originals'
-    originals.mkdir(exist_ok=True)
-    target = originals / video.name
-    if target.exists():
-        sys.exit(f'{target} already exists')
-    print(f'Moving original to {target}...')
-    shutil.move(video.as_posix(), target.as_posix())
-    return target
+    run_silent(loop_videos.ffmpeg_command(video, output, frame_count))
 
 
 if __name__ == '__main__':

@@ -85,7 +85,7 @@ def test_prepare_updates_metadata_and_returns_api_ingest() -> None:
         (204, None),
     )
 
-    ingest, remote_ids = api.prepare(
+    ingest = api.prepare(
         StreamMetadata(title='New title', category='15', tags=['music', 'live'])
     )
 
@@ -93,7 +93,6 @@ def test_prepare_updates_metadata_and_returns_api_ingest() -> None:
         'rtmps://fa723fc1b171.global-contribute.live-video.net/app'
     )
     assert ingest.stream_key == SecretStr('secret-stream-key')
-    assert remote_ids == {'broadcaster_id': '1234'}
     assert urllib.parse.parse_qs(
         urllib.parse.urlsplit(transport.requests[0].url).query
     ) == {'slug': ['channel-name']}
@@ -107,7 +106,7 @@ def test_prepare_updates_metadata_and_returns_api_ingest() -> None:
 def test_prepare_without_metadata_does_not_update_channel() -> None:
     api, _, transport = api_with((200, {'data': [channel()]}))
 
-    ingest, _ = api.prepare(StreamMetadata())
+    ingest = api.prepare(StreamMetadata())
 
     assert ingest.stream_key == SecretStr('secret-stream-key')
     assert len(transport.requests) == 1

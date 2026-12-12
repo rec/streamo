@@ -64,6 +64,7 @@ def test_reencode_files_writes_mp4_files_to_output_directory(
         return sp.CompletedProcess(command, 0)
 
     monkeypatch.setattr(reencode_videos, 'run_silent', run_silent)
+    monkeypatch.setattr(reencode_videos, 'probe_duration', lambda video: 10.0)
 
     reencode_videos.reencode_files([a, b], output)
 
@@ -84,7 +85,7 @@ def test_target_bitrate_uses_source_size_and_duration(
 ) -> None:
     video = tmp_path / 'source.mp4'
     video.write_bytes(b'0' * 2_000_000)
-    monkeypatch.setattr(reencode_videos, 'duration', lambda video: 10.0)
+    monkeypatch.setattr(reencode_videos, 'probe_duration', lambda video: 10.0)
 
     bitrate = reencode_videos.target_bitrate_kbps(
         video, max_bitrate_kbps=1200, source_ratio=0.8
@@ -99,7 +100,7 @@ def test_target_bitrate_is_capped(
 ) -> None:
     video = tmp_path / 'source.mp4'
     video.write_bytes(b'0' * 20_000_000)
-    monkeypatch.setattr(reencode_videos, 'duration', lambda video: 10.0)
+    monkeypatch.setattr(reencode_videos, 'probe_duration', lambda video: 10.0)
 
     bitrate = reencode_videos.target_bitrate_kbps(
         video, max_bitrate_kbps=1200, source_ratio=0.8

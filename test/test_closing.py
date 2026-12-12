@@ -49,12 +49,28 @@ def test_closing_boundaries_and_durable_black_interval(tmp_path: Path) -> None:
     assert closing.audio_gain(now=105.5) == 0.5
     assert closing.audio_gain(now=111) == 0
     assert not closing.tick(now=110.9)
+    closing.black_written.set()
     assert closing.tick(now=113)
     assert closing.snapshot(now=113)['black_started_at'] == 113
-
+    assert closing.snapshot(now=113)['phase'] == 'black'
     closing.complete()
+    assert closing.completed_here
     assert closing.snapshot(now=113)['state'] == 'completed'
-    assert ClosingSequence(credits(), path).snapshot(now=113)['state'] == 'completed'
+    restored = ClosingSequence(credits(), path)
+    assert restored.snapshot(now=113)['state'] == 'completed'
+    assert not restored.completed_here
+
+
+def test_closing_requires_black_even_after_wall_clock_jump(tmp_path: Path) -> None:
+    closing = ClosingSequence(credits(), tmp_path / 'closing.json')
+    with mock.patch('streamo.closing.time.monotonic', return_value=100):
+        closing.start('show-1')
+        with mock.patch('streamo.closing.time.time', return_value=1e10):
+            assert not closing.tick()
+            assert closing.audio_gain() == 1
+    with pytest.raises(RuntimeError, match='Closing frame'):
+        closing.tick(now=113)
+    assert not closing.completed_here
 
 
 def test_duplicate_start_and_restart(tmp_path: Path) -> None:
@@ -112,12 +128,14 @@ def test_credit_frames_fade_to_black(tmp_path: Path) -> None:
     closing.start('show-1', now=100)
     overlays = LiveOverlays(config, set(), closing)
 
-    with mock.patch('streamo.closing.time.time', return_value=100):
+    with mock.patch('streamo.closing.time.monotonic', return_value=100):
         first, _ = overlays.frame()
-    with mock.patch('streamo.closing.time.time', return_value=101):
+    with mock.patch('streamo.closing.time.monotonic', return_value=101):
         visible, _ = overlays.frame()
-    with mock.patch('streamo.closing.time.time', return_value=107):
-        black, _ = overlays.frame()
+    with mock.patch('streamo.closing.time.monotonic', return_value=107):
+        black, visual = overlays.frame()
+        overlays.mark_applied(visual)
+    assert closing.tick(now=109)
 
     size = overlays.size
     assert Image.frombytes('RGBA', size, first).getpixel((0, 0))[3] == 0

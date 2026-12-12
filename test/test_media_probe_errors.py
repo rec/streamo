@@ -5,16 +5,16 @@ from types import ModuleType
 
 import pytest
 
-from scripts import loop_videos, preview_loops, reencode_videos, render
+from scripts import loop_videos, media_output
 
 
 @pytest.mark.parametrize(
     ('module', 'probe', 'output'),
     [
         (loop_videos, loop_videos.count_frames, 'N/A'),
-        (preview_loops, preview_loops.duration, 'nan'),
-        (reencode_videos, reencode_videos.duration, '0'),
-        (render, render.probe_duration, 'inf'),
+        (media_output, media_output.probe_duration, 'nan'),
+        (media_output, media_output.probe_duration, '0'),
+        (media_output, media_output.probe_duration, 'inf'),
     ],
 )
 def test_invalid_probe_result_names_the_file(

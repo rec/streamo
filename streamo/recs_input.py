@@ -439,9 +439,8 @@ class RecsAudio(AudioOutput):
                 elif self.output is not None and now >= self.silence_due:
                     frames = max(1, self.sample_rate // 100)
                     self.pending_since = now
-                    self.blocks.put_nowait(
-                        (np.zeros((frames, 2), dtype=np.float32), '')
-                    )
+                    # Preserve encoder timing without counting silence as capture.
+                    self.pending = bytes(frames * 8)
                     self.silence_due = now + frames / self.sample_rate
             self.overflow_frames = receiver.dropped_frames
             self.write_audio()

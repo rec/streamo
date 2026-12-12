@@ -291,6 +291,7 @@ def test_preview_does_not_initialize_provider(tmp_path: Path) -> None:
             side_effect=AssertionError('provider initialized'),
         ),
         mock.patch.object(Streamo, 'start'),
+        mock.patch.object(Streamo, 'validate_movie'),
         mock.patch.object(Streamo, 'close'),
         mock.patch('streamo.streamer.stream', return_value=0),
     ):
@@ -322,6 +323,7 @@ def test_failed_run_persists_the_specific_error(tmp_path: Path) -> None:
 
     with (
         mock.patch.object(Streamo, 'start'),
+        mock.patch.object(Streamo, 'validate_movie'),
         mock.patch.object(Streamo, 'close'),
         mock.patch.object(Streamo, 'publish_error') as published,
         mock.patch('streamo.streamer.stream', side_effect=fail),
@@ -536,6 +538,7 @@ def test_disabling_overlays_skips_title_and_remote_feed(tmp_path: Path) -> None:
     )
     with (
         mock.patch.object(Streamo, 'start'),
+        mock.patch.object(Streamo, 'validate_movie'),
         mock.patch.object(Streamo, 'close'),
         mock.patch('streamo.streamer.stream', return_value=0),
         mock.patch(

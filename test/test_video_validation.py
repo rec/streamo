@@ -6,7 +6,7 @@ from unittest import mock
 import pytest
 from reccy.configuration.settings import write_text_atomically
 
-from streamo import daemon
+from streamo import daemon, preflight
 from streamo.config import Streamo
 
 
@@ -86,6 +86,53 @@ def test_provisioning_rejects_irregular_cadence_at_the_expected_average_rate(
         daemon.run(daemon.DaemonOptions(action='validate', config=config))
 
 
+def test_preflight_checks_credits_and_platform(
+    tmp_path: Path, movies: dict[str, Path]
+) -> None:
+    path = configuration(
+        tmp_path,
+        movies['constant'],
+        """
+[[closing_credits.pages]]
+image = 'missing-credit.png'
+visible_seconds = 3
+fade_in_seconds = 1
+fade_out_seconds = 1
+""",
+    )
+    config = daemon.load_config(path)
+    with mock.patch('streamo.config.sys.platform', 'linux'):
+        graphics = preflight.check_media(config)[-1]
+        assert graphics.status == 'fail'
+        assert 'missing-credit.png' in graphics.detail
+    with mock.patch('streamo.config.sys.platform', 'win32'):
+        assert 'live_overlays = false' in preflight.check_media(config)[-1].detail
+
+
+def test_invalid_closing_state_is_saved_without_file_contents(
+    tmp_path: Path, movies: dict[str, Path]
+) -> None:
+    state = tmp_path / 'closing.json'
+    state.write_text('secret broken data')
+    path = configuration(
+        tmp_path, movies['constant'], f"closing_state_path = '{state.as_posix()}'\n"
+    )
+    with (
+        mock.patch.object(Streamo, 'publish_error') as report,
+        pytest.raises(SystemExit, match='Invalid closing state'),
+    ):
+        daemon.run(daemon.DaemonOptions(config=path))
+    assert 'secret' not in report.call_args.args[0]
+
+
+def test_scaling_still_requires_a_movie(tmp_path: Path) -> None:
+    path = tmp_path / 'empty.mp4'
+    path.touch()
+    config = configuration(tmp_path, path, 'allow_scaling = true\n')
+    with pytest.raises(SystemExit, match='probe'):
+        daemon.run(daemon.DaemonOptions(action='validate', config=config))
+
+
 def test_explicit_scaling_allows_a_movie_that_requires_frame_rate_conversion(
     tmp_path: Path, movies: dict[str, Path]
 ) -> None:
@@ -100,12 +147,14 @@ def test_wrong_video_format_fails_before_starting_any_service(
     config = configuration(tmp_path, movies['constant'], resolution='1280x720')
     with (
         mock.patch.object(Streamo, 'start') as start,
+        mock.patch.object(Streamo, 'publish_error') as report,
         pytest.raises(SystemExit, match='64x48 at 30 fps.*Expected 1280x720 at 30 fps'),
     ):
         daemon.run(
             daemon.DaemonOptions.model_validate({'action': action, 'config': config})
         )
     start.assert_not_called()
+    assert report.called == (action == 'run')
 
 
 def test_validate_rejects_a_movie_with_matching_size_and_wrong_frame_rate(

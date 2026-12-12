@@ -5,7 +5,7 @@ from pytest_regressions.data_regression import DataRegressionFixture
 from reccy.protocol import ipc, rpc
 
 from streamo import runtime
-from streamo.control import ControlController
+from streamo.control import ControlController, HealthPoller
 from streamo.providers import ServiceCapability
 from streamo.runtime import HealthWarnings, RuntimeState
 
@@ -138,7 +138,37 @@ def test_output_stall_does_not_clear_until_media_time_advances(
     assert state.snapshot()['incident_sequence'] == 2
 
 
-def test_retry_error_is_retained_until_output_resumes(clock: list[float]) -> None:
+def test_output_deadlines_require_advancing_media(clock: list[float]) -> None:
+    state = RuntimeState()
+    state.begin_encoder_attempt()
+    assert state.output_timeout(144, 45) is None
+    assert state.output_timeout(145, 45)
+    clock[0] = 146
+    state.record_output_progress(1000)
+    clock[0] = 175
+    state.record_output_progress(1000)
+    assert state.output_timeout(175, 45) is None
+    assert state.output_timeout(176, 45)
+
+
+def test_late_health_reply_cannot_confirm_replacement_encoder() -> None:
+    state = RuntimeState()
+    state.begin_encoder_attempt()
+    service = mock.Mock()
+    service.health.return_value.model_dump.return_value = {'state': 'live'}
+    old = HealthPoller(service, state)
+    state.begin_encoder_attempt()
+    old.poll()
+    assert state.snapshot()['remote_health'] is None
+    service.health.return_value.model_dump.return_value = {'state': 'offline'}
+    HealthPoller(service, state).poll()
+    assert state.snapshot()['remote_health'] == {'state': 'offline'}
+
+
+def test_retry_error_is_retained_until_output_resumes(
+    clock: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level('INFO', logger='streamo.runtime')
     state = RuntimeState()
     state.publish_failed('FFmpeg exited with 1', 1)
     state.begin_encoder_attempt()
@@ -151,6 +181,8 @@ def test_retry_error_is_retained_until_output_resumes(clock: list[float]) -> Non
     assert state.snapshot()['publish_error'] is None
     assert state.snapshot()['last_error'] is None
     assert state.snapshot()['last_publish_error'] == 'FFmpeg exited with 1'
+    assert caplog.text.count('Publishing failed: FFmpeg exited with 1') == 1
+    assert caplog.text.count('Encoder output resumed') == 1
     assert state.snapshot()['incident_sequence'] == 2
 
 

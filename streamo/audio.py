@@ -57,8 +57,9 @@ class AudioOutput:
                 break
             self.dropped_frames += len(block)
 
-    def write_audio(self) -> None:
+    def write_audio(self) -> bool:
         now = time.monotonic()
+        written = 0
         status = ''
         if not self.pending:
             try:
@@ -70,7 +71,7 @@ class AudioOutput:
                 if self.state.is_muted():
                     block.fill(0)
                 elif self.closing is not None:
-                    block *= self.closing.audio_gain(now=time.time())
+                    block *= self.closing.audio_gain(now=now)
                 self.state.record_audio(
                     frames=len(block),
                     sample_rate=self.sample_rate,
@@ -103,6 +104,7 @@ class AudioOutput:
         self.state.set_audio_health(
             self.error, self.dropped_frames + self.overflow_frames
         )
+        return written > 0
 
 
 class AudioCapture(AudioOutput):
@@ -171,7 +173,14 @@ class AudioCapture(AudioOutput):
                 self.close_capture()
                 self.open_retry.failed()
         self.input_healthy = self.capture is not None
-        self.write_audio()
+        # A 10 ms control tick can receive two 1024-frame blocks at 192 kHz.
+        # Allow catch-up, but yield immediately on backpressure.
+        for _ in range(8):
+            advanced = self.write_audio()
+            if self.pending and not advanced:
+                break
+            if not self.pending and self.blocks.empty():
+                break
 
     def close_capture(self) -> None:
         if self.capture is not None:

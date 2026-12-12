@@ -15,6 +15,15 @@ from streamo.image_transform import ImageTransform
 from streamo.images import ImageFrameProducer, ImageScheduler
 
 
+def frame_bytes(producer: ImageFrameProducer) -> bytes:
+    photo = producer.frame()
+    return (
+        photo.tobytes()
+        if photo is not None
+        else bytes(producer.width * producer.height * 4)
+    )
+
+
 class NoShuffleRandom(random.Random):
     def shuffle(
         self,
@@ -24,7 +33,7 @@ class NoShuffleRandom(random.Random):
         pass
 
 
-def test_feed_stop_waits_for_inflight_request(
+def test_feed_stop_bounds_wait_for_inflight_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     feed = ImageFeed(url='https://example.test/foto.php', token='x' * 20)
@@ -44,9 +53,11 @@ def test_feed_stop_waits_for_inflight_request(
     closer = threading.Thread(target=lambda: (poller.stop(), stopped.set()))
     closer.start()
     assert not stopped.wait(0.05)
+    assert stopped.wait(3)
     release.set()
-    assert stopped.wait(5)
     closer.join()
+    assert poller.thread is not None
+    poller.thread.join(1)
 
 
 def test_invalid_oversized_image_is_skipped(
@@ -172,7 +183,7 @@ def test_frame_producer_scales_and_centers_image(tmp_path: Path) -> None:
         fade_out=0,
     )
 
-    frame = Image.frombytes('RGBA', (8, 8), producer.frame())
+    frame = Image.frombytes('RGBA', (8, 8), frame_bytes(producer))
 
     assert frame.getbbox() == (2, 0, 6, 8)
     assert frame.getpixel((3, 3)) == (0, 255, 0, 153)
@@ -189,15 +200,15 @@ def test_photo_added_during_playback_zooms_and_pans(tmp_path: Path) -> None:
         fade_in=0,
         fade_out=0,
     )
-    assert producer.frame() == bytes(160 * 90 * 4)
+    assert frame_bytes(producer) == bytes(160 * 90 * 4)
     photo = Image.new('RGBA', (160, 90), (0, 0, 0, 0))
     photo.paste('white', (50, 28, 110, 62))
     photo.save(tmp_path / 'incoming.png')
     for _ in range(29):
-        producer.frame()
-    first = Image.frombytes('RGBA', (160, 90), producer.frame()).getbbox()
+        frame_bytes(producer)
+    first = Image.frombytes('RGBA', (160, 90), frame_bytes(producer)).getbbox()
     for _ in range(18):
-        frame = producer.frame()
+        frame = frame_bytes(producer)
     last = Image.frombytes('RGBA', (160, 90), frame).getbbox()
 
     assert first is not None and last is not None
@@ -220,7 +231,7 @@ def test_frame_producer_fades_and_then_emits_transparency(tmp_path: Path) -> Non
         fade_out=1,
     )
 
-    alpha = [producer.frame()[3] for _ in range(12)]
+    alpha = [frame_bytes(producer)[3] for _ in range(12)]
 
     assert alpha == [0, 38, 76, 115, 153, 115, 76, 38, 0, 0, 0, 0]
 
@@ -242,7 +253,9 @@ def test_photo_motion_interpolates_position_zoom_and_opacity(tmp_path: Path) -> 
             ImageTransform(duration=1, offset=(0, 0), zoom=1, opacity=1),
         ],
     )
-    frames = [Image.frombytes('RGBA', (16, 16), producer.frame()) for _ in range(9)]
+    frames = [
+        Image.frombytes('RGBA', (16, 16), frame_bytes(producer)) for _ in range(9)
+    ]
 
     assert frames[0].getbbox() == (0, 4, 8, 8)
     assert frames[0].getpixel((4, 6))[3] == 51
@@ -272,7 +285,7 @@ def test_rotation_interpolates_clockwise_in_radians(tmp_path: Path) -> None:
             ImageTransform(duration=1, opacity=1, rotation=pi),
         ],
     )
-    frames = [Image.frombytes('RGBA', (8, 8), producer.frame()) for _ in range(3)]
+    frames = [Image.frombytes('RGBA', (8, 8), frame_bytes(producer)) for _ in range(3)]
 
     assert frames[0].getpixel((1, 1)) == (255, 0, 0, 255)
     assert frames[1].getpixel((6, 1)) == (255, 0, 0, 255)
@@ -299,9 +312,9 @@ def test_zero_duration_transforms_apply_instantly_before_a_hold(tmp_path: Path) 
         ],
     )
 
-    assert producer.frame() == bytes((255, 0, 0, 255)) * 16
-    assert producer.frame() == bytes((255, 0, 0, 255)) * 16
-    assert producer.frame() == bytes(64)
+    assert frame_bytes(producer) == bytes((255, 0, 0, 255)) * 16
+    assert frame_bytes(producer) == bytes((255, 0, 0, 255)) * 16
+    assert frame_bytes(producer) == bytes(64)
 
 
 def test_first_transform_holds_before_interpolating_to_the_next(tmp_path: Path) -> None:
@@ -321,11 +334,11 @@ def test_first_transform_holds_before_interpolating_to_the_next(tmp_path: Path) 
         ],
     )
 
-    assert producer.frame()[3] == 102
-    assert producer.frame()[3] == 102
-    assert producer.frame()[3] == 102
-    assert producer.frame()[3] == 51
-    assert producer.frame()[3] == 0
+    assert frame_bytes(producer)[3] == 102
+    assert frame_bytes(producer)[3] == 102
+    assert frame_bytes(producer)[3] == 102
+    assert frame_bytes(producer)[3] == 51
+    assert frame_bytes(producer)[3] == 0
 
 
 def test_frame_producer_skips_invalid_images(tmp_path: Path) -> None:
@@ -342,7 +355,7 @@ def test_frame_producer_skips_invalid_images(tmp_path: Path) -> None:
         fade_out=0,
     )
 
-    assert producer.frame() == bytes((0, 0, 255, 153))
+    assert frame_bytes(producer) == bytes((0, 0, 255, 153))
 
 
 def test_image_feed_poller_downloads_new_jpegs_and_records_cursor(
@@ -353,13 +366,13 @@ def test_image_feed_poller_downloads_new_jpegs_and_records_cursor(
     Image.new('RGB', (8, 6), 'blue').save(jpeg, 'JPEG')
     requests: list[tuple[str, dict[str, list[str]]]] = []
 
-    def urlopen(url: str, timeout: int) -> FakeHttpResponse:
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
         query = parse_qs(urlsplit(url).query)
         requests.append((urlsplit(url).path, query))
         assert timeout == 10
         if query['action'] == ['feed']:
-            return FakeHttpResponse(b'{"id":1}\n{"id":2}\n')
-        return FakeHttpResponse(jpeg.getvalue())
+            return io.BytesIO(b'{"id":1}\n{"id":2}\n')
+        return io.BytesIO(jpeg.getvalue())
 
     monkeypatch.setattr(streamo.image_feed, 'urlopen', urlopen)
     poller = ImageFeedPoller(
@@ -396,9 +409,9 @@ def test_image_feed_poller_requests_only_items_after_saved_cursor(
     image_dir.mkdir()
     poller.cursor_path.write_text('12\n')
 
-    def urlopen(url: str, timeout: int) -> FakeHttpResponse:
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
         assert parse_qs(urlsplit(url).query)['after'] == ['12']
-        return FakeHttpResponse(b'')
+        return io.BytesIO(b'')
 
     monkeypatch.setattr(streamo.image_feed, 'urlopen', urlopen)
 
@@ -411,11 +424,11 @@ def test_invalid_feed_image_does_not_block_later_images(
     jpeg = io.BytesIO()
     Image.new('RGB', (8, 8), 'blue').save(jpeg, 'JPEG')
 
-    def urlopen(url: str, timeout: int) -> FakeHttpResponse:
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
         query = parse_qs(urlsplit(url).query)
         if query['action'] == ['feed']:
-            return FakeHttpResponse(b'{"id":1}\n{"id":2}\n')
-        return FakeHttpResponse(b'bad' if query['id'] == ['1'] else jpeg.getvalue())
+            return io.BytesIO(b'{"id":1}\n{"id":2}\n')
+        return io.BytesIO(b'bad' if query['id'] == ['1'] else jpeg.getvalue())
 
     monkeypatch.setattr(streamo.image_feed, 'urlopen', urlopen)
     poller = ImageFeedPoller(
@@ -431,20 +444,6 @@ def test_invalid_feed_image_does_not_block_later_images(
     assert poller.cursor_path.read_text() == '2\n'
 
 
-class FakeHttpResponse:
-    def __init__(self, contents: bytes) -> None:
-        self.contents = contents
-
-    def __enter__(self) -> 'FakeHttpResponse':
-        return self
-
-    def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
-        pass
-
-    def read(self, limit: int) -> bytes:
-        return self.contents[:limit]
-
-
 def test_paused_fade_and_skip_preserve_next_selection(tmp_path: Path) -> None:
     for name, color in (('a.png', 'red'), ('b.png', 'blue')):
         Image.new('RGBA', (1, 1), color).save(tmp_path / name)
@@ -458,21 +457,21 @@ def test_paused_fade_and_skip_preserve_next_selection(tmp_path: Path) -> None:
         fade_in=1,
         fade_out=1,
     )
-    producer.frame()
-    held = producer.frame()
+    frame_bytes(producer)
+    held = frame_bytes(producer)
     assert held == bytes((255, 0, 0, 38))
     assert producer.snapshot()['next_id'] == 'trusted/1/b.png'
     producer.paused = True
     for _ in range(20):
-        assert producer.frame() == held
+        assert frame_bytes(producer) == held
     producer.skip()
-    assert producer.frame() == bytes(4)
+    assert frame_bytes(producer) == bytes(4)
     assert producer.snapshot()['next_id'] == 'trusted/1/b.png'
     producer.paused = False
     for _ in range(10):
-        assert producer.frame() == bytes(4)
-    producer.frame()  # Next interval starts at zero opacity.
-    assert producer.frame() == bytes((0, 0, 255, 38))
+        assert frame_bytes(producer) == bytes(4)
+    frame_bytes(producer)  # Next interval starts at zero opacity.
+    assert frame_bytes(producer) == bytes((0, 0, 255, 38))
     assert (tmp_path / 'a.png').exists()
 
 
@@ -495,23 +494,29 @@ def test_next_selection_is_validated_and_rechecked_before_display(
         fade_in=0,
         fade_out=0,
     )
-    producer.frame()
+    frame_bytes(producer)
     producer.select_next(tmp_path / 'c.png')
     with pytest.raises(OSError):
         producer.select_next(tmp_path / 'invalid.png')
     assert producer.snapshot()['next_id'] == 'incoming/c.png'
-    approval.review(ImageReview(id='incoming/c.png', decision='rejected'))
+    approval.review(
+        ImageReview(
+            id='incoming/c.png',
+            revision=approval.revision(tmp_path / 'c.png'),
+            decision='rejected',
+        )
+    )
     assert producer.snapshot()['next_id'] is None
     with pytest.raises(ValueError, match='approved'):
         producer.select_next(tmp_path / 'c.png')
-    producer.frame()
-    producer.frame()
+    frame_bytes(producer)
+    frame_bytes(producer)
     assert producer.visible_id != 'incoming/c.png'
     producer.select_next(tmp_path / 'b.png')
     (tmp_path / 'b.png').unlink()
     assert producer.snapshot()['next_id'] is None
-    producer.frame()
-    producer.frame()
+    frame_bytes(producer)
+    frame_bytes(producer)
     assert producer.visible_id == 'incoming/a.png'
 
 

@@ -49,7 +49,7 @@ def test_status_never_waits_for_provider_and_reports_health_failure() -> None:
     assert state.snapshot()['remote_health_error'] is None
 
 
-def test_health_poller_close_waits_for_inflight_request() -> None:
+def test_health_poller_close_bounds_wait_for_inflight_request() -> None:
     entered = threading.Event()
     release = threading.Event()
     service = mock.Mock()
@@ -66,9 +66,10 @@ def test_health_poller_close_waits_for_inflight_request() -> None:
     closer = threading.Thread(target=lambda: (poller.close(), closed.set()))
     closer.start()
     assert not closed.wait(0.05)
+    assert closed.wait(3)
     release.set()
-    assert closed.wait(5)
     closer.join()
+    poller.thread.join(1)
 
 
 def test_health_failure_explanation_survives_until_a_successful_query(
@@ -113,7 +114,7 @@ def test_stop_request_is_queued() -> None:
     response = controller.handle_request(rpc.Request(command='stop'))
 
     assert response == 'ok'
-    assert controller.commands.get_nowait().name == 'stop'
+    assert controller.stop_requested.is_set()
 
 
 def test_unknown_request_returns_rpc_error() -> None:
@@ -178,12 +179,12 @@ def test_image_request_downloads_http_url(
     image_dir = tmp_path / 'images'
     controller = ControlController(state=RuntimeState(), image_dir=image_dir)
 
-    def urlopen(url: str, timeout: int) -> FakeHttpResponse:
+    def urlopen(url: str, timeout: int) -> io.BytesIO:
         assert url == 'https://example.test/card.png'
         assert timeout == 10
         image = io.BytesIO()
         Image.new('RGB', (8, 8), 'blue').save(image, 'PNG')
-        return FakeHttpResponse(image.getvalue())
+        return io.BytesIO(image.getvalue())
 
     monkeypatch.setattr(streamo.control, 'urlopen', urlopen)
 
@@ -237,6 +238,25 @@ def test_image_batch_failure_publishes_nothing(tmp_path: Path) -> None:
         )
     )
     assert isinstance(result, ipc.Error)
+    assert list(directory.iterdir()) == []
+
+
+def test_failed_second_publication_rolls_back_first(tmp_path: Path) -> None:
+    source = tmp_path / 'card.png'
+    Image.new('RGB', (8, 8), 'blue').save(source)
+    directory = tmp_path / 'uploads'
+    link = Path.hardlink_to
+
+    def fail_second(target: Path, staged: Path) -> None:
+        if target.name == 'card-2.png':
+            raise OSError('disk full')
+        link(target, staged)
+
+    with (
+        mock.patch.object(Path, 'hardlink_to', fail_second),
+        pytest.raises(streamo.control.ImageStoreError, match='disk full'),
+    ):
+        streamo.control.store_images(directory, [source.as_uri()] * 2)
     assert list(directory.iterdir()) == []
 
 
@@ -330,17 +350,3 @@ def test_daemon_uses_standard_reccy_control_path() -> None:
     assert streamo.control_endpoint == Path(
         '/tmp/streamo-home/.local/state/streamo/gui.sock'
     )
-
-
-class FakeHttpResponse:
-    def __init__(self, body: bytes) -> None:
-        self.body = body
-
-    def __enter__(self) -> 'FakeHttpResponse':
-        return self
-
-    def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> None:
-        pass
-
-    def read(self, limit: int) -> bytes:
-        return self.body[:limit]

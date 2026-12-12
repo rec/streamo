@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import SecretStr
@@ -28,4 +29,6 @@ class ExampleService(CustomService, frozen=True):
 
 
 def test_sample_config(sample_config_regression: 'SampleConfigRegression') -> None:
-    sample_config_regression(ExampleService)
+    sample_config_regression(
+        ExampleService, path=Path(__file__).parent / 'fixtures/sample-config.toml'
+    )

@@ -1,4 +1,6 @@
 from pathlib import Path
+from subprocess import CompletedProcess
+from unittest import mock
 
 import pytest
 
@@ -23,6 +25,13 @@ def test_ffmpeg_command_trims_duplicate_endpoint_frames() -> None:
     filters = command[command.index('-filter_complex') + 1]
     assert 'reverse,trim=start_frame=1:end_frame=9' in filters
     assert '[fwd][rev]concat=n=2:v=1:a=0[out]' in filters
+
+
+def test_long_reverse_warns_before_encoding(capsys: pytest.CaptureFixture[str]) -> None:
+    probe = CompletedProcess([], 0, stdout='1800')
+    with mock.patch.object(loop_videos, 'run_silent', return_value=probe):
+        assert loop_videos.count_frames(Path('clip.mp4')) == 1800
+    assert '5.2 GiB' in capsys.readouterr().err
 
 
 def test_loop_video_rejects_too_few_frames(

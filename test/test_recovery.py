@@ -1,12 +1,14 @@
 import errno
 import io
 import tempfile
+from pathlib import Path
 from unittest import mock
 
 import pytest
 from reccy.protocol import rpc
 
 from streamo import streamer
+from streamo.closing import DEFAULT_CREDITS, ClosingSequence
 from streamo.config import Streamo
 from streamo.control import ControlController
 from streamo.provider_config import CustomService
@@ -90,9 +92,18 @@ def test_startup_provider_error_is_retained_without_launching_the_encoder(
 
 
 def test_retries_preserve_session_and_clean_every_encoder(
-    config: Streamo, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    config: Streamo,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path,
 ) -> None:
-    controller = ControlController(RuntimeState())
+    path = tmp_path / 'closing.json'
+    previous = ClosingSequence(DEFAULT_CREDITS, path)
+    previous.start('previous')
+    previous.fail('Previous show interrupted')
+    controller = ControlController(
+        RuntimeState(), closing=ClosingSequence(DEFAULT_CREDITS, path)
+    )
     controller.state.set_muted(True)
     service = GenericServiceAdapter(config.streaming_service)
     clock = Clock()
@@ -113,8 +124,6 @@ def test_retries_preserve_session_and_clean_every_encoder(
         mock.patch.object(streamer, 'AudioCapture', return_value=audio) as capture,
         mock.patch.object(streamer, 'HealthPoller'),
         mock.patch.object(service, 'prepare', wraps=service.prepare) as prepare,
-        mock.patch.object(service, 'publish', wraps=service.publish) as publish,
-        mock.patch.object(service, 'finish', wraps=service.finish) as finish,
     ):
         assert (
             streamer.stream(config, controller, service, initial_image_paths=set()) == 0
@@ -127,8 +136,6 @@ def test_retries_preserve_session_and_clean_every_encoder(
     assert all(e.stdin.closed and e.stderr.closed for e in encoders)
     assert 'secret' not in caplog.text
     prepare.assert_called_once()
-    publish.assert_called_once()
-    finish.assert_called_once()
     capture.assert_called_once()
     audio.close_capture.assert_called_once()
 

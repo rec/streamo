@@ -1,5 +1,4 @@
 import io
-import queue
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -13,9 +12,16 @@ from reccy.protocol import ipc, rpc
 from reccy.runtime.files import atomic_output
 
 from .closing import ClosingSequence
-from .images import IMAGE_SUFFIXES, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, image_paths
+from .images import (
+    IMAGE_PUBLICATION_LOCK,
+    IMAGE_SUFFIXES,
+    MAX_IMAGE_BYTES,
+    MAX_IMAGE_SIDE,
+    image_paths,
+)
 from .kick_api import KickApiError
 from .moderation import ImagePreview, ImageQueue, ImageReview
+from .network import read_response
 from .overlays import LiveOverlays, SlateCue, TitleCue
 from .providers import (
     COMMAND_CAPABILITIES,
@@ -28,19 +34,13 @@ from .youtube_api import YouTubeApiError
 
 
 @dataclass
-class ControlCommand:
-    name: str
-    payload: dict[str, object] = field(default_factory=dict)
-
-
-@dataclass
 class ControlController:
     state: RuntimeState
     image_dir: Path = Path('images')
     service: StreamingServiceAdapter | None = None
     overlays: LiveOverlays | None = None
     closing: ClosingSequence | None = None
-    commands: queue.Queue[ControlCommand] = field(default_factory=queue.Queue)
+    stop_requested: threading.Event = field(default_factory=threading.Event)
 
     def handle_request(self, request: rpc.Request) -> rpc.Result:
         command = request.command
@@ -122,7 +122,7 @@ class ControlController:
             self.state.set_muted(False)
             return 'ok'
         if command == 'stop':
-            self.commands.put(ControlCommand(name=command, payload=request.params))
+            self.stop_requested.set()
             return 'ok'
         if command == 'image':
             return self.handle_image_command(request.params)
@@ -178,6 +178,7 @@ class HealthPoller:
     def __init__(self, service: StreamingServiceAdapter, state: RuntimeState) -> None:
         self.service = service
         self.state = state
+        self.attempt = state.encoder_attempts
         self.stopped = threading.Event()
         self.thread = threading.Thread(
             target=self.run, daemon=True, name='ProviderHealth'
@@ -188,7 +189,7 @@ class HealthPoller:
 
     def close(self) -> None:
         self.stopped.set()
-        self.thread.join()
+        self.thread.join(timeout=1)
 
     def poll(self) -> None:
         try:
@@ -205,10 +206,11 @@ class HealthPoller:
                 str(error)
                 if isinstance(error, TwitchApiError)
                 else f'Provider health unavailable ({type(error).__name__})',
+                attempt=self.attempt,
             )
         else:
             self.state.set_remote_health(
-                None if health is None else health.model_dump()
+                None if health is None else health.model_dump(), attempt=self.attempt
             )
 
     def run(self) -> None:
@@ -221,9 +223,6 @@ class ImageStoreError(ValueError):
     pass
 
 
-IMAGE_PUBLICATION_LOCK = threading.Lock()
-
-
 def store_images(image_dir: Path, urls: list[str]) -> list[Path]:
     published: list[Path] = []
     try:
@@ -231,22 +230,18 @@ def store_images(image_dir: Path, urls: list[str]) -> list[Path]:
         with tempfile.TemporaryDirectory(dir=image_dir) as directory:
             staged = [store_image(Path(directory), u) for u in urls]
             with IMAGE_PUBLICATION_LOCK:
-                for source in staged:
-                    target = unique_image_path(image_dir, source.name)
-                    source.replace(target)
-                    published.append(target)
-    except OSError as error:
-        rollback_error: OSError | None = None
-        with IMAGE_PUBLICATION_LOCK:
-            for path in published:
                 try:
-                    path.unlink(missing_ok=True)
-                except OSError as cleanup_error:
-                    rollback_error = cleanup_error
-        detail = f'could not store image batch: {error}'
-        if rollback_error is not None:
-            detail += f'; rollback failed: {rollback_error}'
-        raise ImageStoreError(detail) from error
+                    for source in staged:
+                        target = unique_image_path(image_dir, source.name)
+                        target.hardlink_to(source)
+                        published.append(target)
+                except OSError:
+                    for source, target in zip(staged, published, strict=False):
+                        if target.exists() and target.samefile(source):
+                            target.unlink()
+                    raise
+    except OSError as error:
+        raise ImageStoreError(f'could not store image batch: {error}') from error
     return published
 
 
@@ -268,7 +263,7 @@ def store_image(image_dir: Path, url: str) -> Path:
         target = unique_image_path(image_dir, image_name(parsed.path))
         try:
             with urlopen(url, timeout=10) as response:
-                publish_image(target, response.read(MAX_IMAGE_BYTES + 1))
+                publish_image(target, read_response(response, MAX_IMAGE_BYTES))
         except (OSError, URLError) as error:
             raise ImageStoreError(f'could not download {url}: {error}') from error
         return target

@@ -57,6 +57,15 @@ final class PartialWriteStream
 }
 
 $previous = "{\"id\":1}\n";
+$directory = dirname($argv[1]);
+$file = manifest($directory);
+fwrite($file, $previous);
+if (next_image_id($file, $directory) !== 2) throw new RuntimeException('Wrong next ID');
+file_put_contents($directory . '/00000002.jpg', 'orphan');
+if (next_image_id($file, $directory) !== null) throw new RuntimeException('Reused orphan ID');
+fwrite($file, '{"id":3}');
+if (next_image_id($file, $directory) !== null) throw new RuntimeException('Accepted partial record');
+fclose($file);
 PartialWriteStream::$contents = $previous;
 stream_wrapper_register('partial-write', PartialWriteStream::class);
 $manifest = fopen('partial-write://manifest', 'r+');

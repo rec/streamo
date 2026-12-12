@@ -21,7 +21,8 @@ from reccy.configuration import units
 from reccy.runtime.files import atomic_output
 from reccy.runtime.logging import get_logger
 
-from .images import MAX_IMAGE_BYTES, MAX_IMAGE_SIDE
+from .images import IMAGE_PUBLICATION_LOCK, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE
+from .network import ResponseTooLarge, read_response
 
 LOGGER = get_logger(__name__)
 
@@ -77,7 +78,7 @@ class ImageFeedPoller:
     def stop(self) -> None:
         self.stop_event.set()
         if self.thread is not None:
-            self.thread.join()
+            self.thread.join(timeout=1)
 
     def run(self) -> None:
         while not self.stop_event.is_set():
@@ -100,13 +101,22 @@ class ImageFeedPoller:
                 continue
             try:
                 contents = fetch_feed_image(self.feed, item.id)
+                if self.stop_event.is_set():
+                    break
                 validate_feed_image(contents)
             except RejectedFeedImage as error:
                 LOGGER.error('Skipping image feed item %s: %s', item.id, error)
             else:
                 target = self.image_dir / f'remote-{self.feed_id}-{item.id:08}.jpg'
-                with atomic_output(target) as temporary:
-                    temporary.write_bytes(contents)
+                with IMAGE_PUBLICATION_LOCK:
+                    if self.stop_event.is_set():
+                        break
+                    if target.exists():
+                        if target.read_bytes() != contents:
+                            raise ImageFeedError(f'Photo already exists: {target.name}')
+                    else:
+                        with atomic_output(target) as temporary:
+                            temporary.write_bytes(contents)
                 stored.append(target)
             write_feed_cursor(self.cursor_path, item.id)
             cursor = item.id
@@ -117,11 +127,11 @@ def fetch_feed_items(feed: ImageFeed, after: int) -> list[ImageFeedItem]:
     try:
         url = feed_request_url(feed, 'feed', after=after)
         with urlopen(url, timeout=10) as response:
-            contents = response.read(MAX_FEED_BYTES + 1)
+            contents = read_response(response, MAX_FEED_BYTES)
+    except ResponseTooLarge as error:
+        raise ImageFeedError('feed response is too large') from error
     except (HTTPError, OSError, URLError) as error:
         raise ImageFeedError(f'feed request failed ({type(error).__name__})') from error
-    if len(contents) > MAX_FEED_BYTES:
-        raise ImageFeedError('feed response is too large')
     try:
         items = [
             ImageFeedItem.model_validate(json.loads(line))
@@ -140,7 +150,9 @@ def fetch_feed_image(feed: ImageFeed, image_id: int) -> bytes:
         with urlopen(
             feed_request_url(feed, 'image', id=image_id), timeout=10
         ) as response:
-            contents = response.read(MAX_IMAGE_BYTES + 1)
+            contents = read_response(response, MAX_IMAGE_BYTES)
+    except ResponseTooLarge as error:
+        raise RejectedFeedImage(f'image {image_id} is too large') from error
     except HTTPError as error:
         if error.code in {404, 410}:
             raise RejectedFeedImage(f'image {image_id} no longer exists') from error
@@ -151,8 +163,6 @@ def fetch_feed_image(feed: ImageFeed, image_id: int) -> bytes:
         raise ImageFeedError(
             f'image {image_id} request failed ({type(error).__name__})'
         ) from error
-    if len(contents) > MAX_IMAGE_BYTES:
-        raise RejectedFeedImage(f'image {image_id} is too large')
     return contents
 
 

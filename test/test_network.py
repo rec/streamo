@@ -2,6 +2,7 @@ import errno
 import io
 import socket
 import urllib.error
+from http.client import IncompleteRead
 from unittest import mock
 
 import pytest
@@ -9,9 +10,26 @@ import pytest
 from streamo.network import (
     check_internet_connection,
     describe_twitch_connection_failure,
+    read_response,
     twitch_ingest_failure,
 )
 from streamo.twitch_api import TwitchApiError, TwitchRequest, urllib_transport
+
+
+def test_response_limits_size_time_and_truncation() -> None:
+    response = mock.Mock(length=None)
+    response.read1.side_effect = [b'ab', b'cd']
+    with pytest.raises(OSError, match='too large'):
+        read_response(response, 3)
+    response.read1.side_effect = [b'a', b'b']
+    with (
+        mock.patch('streamo.network.time.monotonic', side_effect=[0, 1, 11]),
+        pytest.raises(TimeoutError),
+    ):
+        read_response(response)
+    response.read1.side_effect = IncompleteRead(b'')
+    with pytest.raises(OSError, match='Invalid HTTP'):
+        read_response(response)
 
 
 def test_connectivity_uses_an_independent_destination_after_the_first_fails() -> None:

@@ -430,10 +430,9 @@ def test_controls_respond_while_image_read_is_delayed(config: Streamo) -> None:
     release = threading.Event()
     controlled = threading.Event()
 
-    def delayed_frame() -> bytes:
+    def delayed_frame() -> None:
         entered.set()
         assert release.wait(2)
-        return overlays.photos.transparent
 
     def control() -> None:
         overlays.set_slate(SlateCue(visible=True))

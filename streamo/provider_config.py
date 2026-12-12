@@ -215,15 +215,20 @@ class ServiceContract(BaseModel, frozen=True):
 class StreamingService(BaseModel, frozen=True):
     service: str
     name: str
-    ingest: Annotated[
-        RtmpIngest | SrtIngest | HlsPushIngest | IcecastIngest,
-        Field(discriminator='protocol'),
-    ]
+    ingest: (
+        Annotated[
+            RtmpIngest | SrtIngest | HlsPushIngest | IcecastIngest,
+            Field(discriminator='protocol'),
+        ]
+        | None
+    )
     encoding: EncodingProfile
     metadata: StreamMetadata = Field(default_factory=StreamMetadata)
 
     @model_validator(mode='after')
     def validate_media_contract(self) -> Self:
+        if self.ingest is None and self.service not in {'youtube', 'kick'}:
+            raise ValueError('ingest is required')
         if isinstance(self.ingest, RtmpIngest) and self.encoding.container != 'flv':
             raise ValueError('RTMP and RTMPS output requires the flv container')
         if isinstance(self.ingest, (SrtIngest, HlsPushIngest)):

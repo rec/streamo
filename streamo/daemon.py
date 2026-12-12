@@ -5,10 +5,11 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import tyro
+from PIL import Image
 from pydantic import BaseModel, ValidationError
 from reccy.services.controller import print_service_status
 
-from .config import STREAMO_SERVICE, Streamo
+from .config import STREAMO_SERVICE, StartupError, Streamo
 from .managed import read_launch_permit
 from .video_probe import VideoProbeError
 
@@ -94,13 +95,26 @@ def run(options: DaemonOptions) -> int:
         if options.action == 'validate':
             try:
                 config.validate_media(check_cadence=True)
-            except (OSError, ValueError) as error:
+            except (OSError, ValueError, Image.DecompressionBombError) as error:
                 sys.exit(f'Invalid streamO configuration {options.config}: {error}')
             return 0
         try:
             return config.run(preview=options.action == 'preview', permit=permit)
-        except VideoProbeError as error:
-            sys.exit(f'Invalid streamO configuration {options.config}: {error}')
+        except (
+            OSError,
+            ValueError,
+            Image.DecompressionBombError,
+        ) as error:
+            if isinstance(error, (VideoProbeError, StartupError)):
+                detail = str(error)
+            elif isinstance(error, OSError) and error.filename:
+                detail = f'Cannot access {error.filename} ({type(error).__name__})'
+            else:
+                detail = f'Cannot prepare stream ({type(error).__name__})'
+            message = f'Invalid streamO configuration {options.config}: {detail}'
+            if options.action == 'run':
+                config.publish_error(message)
+            sys.exit(message)
     if options.action == 'install':
         streamo.install_service(
             [

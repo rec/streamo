@@ -31,7 +31,8 @@ without contacting the streaming provider. A configured photo feed still polls.
 
 Video configurations require a readable `video` file. By default, the movie
 must match the output dimensions and constant frame rate. `daemon validate`
-checks every frame. Set `allow_scaling = true` to allow live conversion. Keep
+checks every frame. With `allow_scaling = true`, streamO checks for a video
+stream and lets FFmpeg convert it live without a full cadence check. Keep
 the movie available and unchanged throughout playback, including retries.
 
 ## Start and stop
@@ -92,7 +93,8 @@ credentials. The examples show complete encoding sections.
 
 Twitch defaults to 720p30 H.264 at 2.5 Mbps and stereo AAC at 48 kHz and
 160 kbps. To verify Twitch live status, set `client_id`, `access_token`, and
-`broadcaster_id` in `[streaming_service]`.
+`broadcaster_id` in `[streaming_service]`. With only a stream key, remove all
+three API placeholders from the example or metadata setup will fail.
 
 For YouTube OAuth, enable the YouTube Data API and download Desktop OAuth
 client secrets. For Kick, register `http://127.0.0.1:8765/` as the callback
@@ -115,14 +117,15 @@ tunnel the callback port with `ssh -L 8765:127.0.0.1:8765 target` and use
 Check the stereo pair and composition in preview, then check the actual
 broadcast at the destination. For Twitch, `publishing` means the encoder is
 sending output and live status is unconfirmed. `streaming` or `muted` requires
-a fresh Twitch confirmation. Missing API credentials leave it unverified.
+a fresh Twitch confirmation for that channel. Another encoder on the same
+channel can also make it appear live. Missing API credentials leave it unverified.
 `bandwidth_test = true` makes the session a test instead of a public broadcast.
 
-showCo displays current Twitch health and connectivity errors. If those errors
-clear, the service log still has the failure and recovery. When a startup
-failure causes streamO to exit, showCo can display the saved failure. After a
-connection failure, streamO checks two independent internet addresses. A
-failed check can also mean a firewall blocked it.
+showCo reports Twitch errors, lost audio, stalls and retries. The log records
+encoder failures and resumed output separately from provider health queries.
+showCo can read saved startup errors after streamO exits. On suspected Twitch
+connection failures, streamO tries up to two independent internet addresses.
+Firewalls can block both probes.
 
 Service logs include FFmpeg output with ingest credentials redacted:
 
@@ -132,14 +135,18 @@ Service logs include FFmpeg output with ingest credentials redacted:
 | macOS | `~/Library/Logs/streamo/streamo.log` |
 | Windows | `%LOCALAPPDATA%/streamo/logs/streamo.log` |
 
-Standalone publishing can retry unexpected encoder exits with
+Publishing ends an encoder attempt after 45 seconds without initial output
+(or the managed startup timeout) or 30 seconds without further progress.
+The default 10-second stall warning gives earlier notice.
+Standalone publishing can retry unexpected encoder exits and stalls with
 `recover_publish = true`. Stops cancel pending retries. Check the log for the
 original failure if the encoder repeatedly exits. Audio dropped during an
 outage is counted and playback resumes at the live edge.
 
 ## Titles, photos, and credits
 
-Video overlays are enabled by default. Set `live_overlays = false` before
+Video overlays are enabled by default. Windows video requires
+`live_overlays = false`. On other platforms set this before
 startup to disable them and photo-feed polling. Set `title_card` to show an
 image at startup and at `title_interval` (180 seconds by default). The default
 title lasts eight seconds, including two-second fades. Use
@@ -177,9 +184,8 @@ offset = [100, -20]
 zoom = 3.0
 ```
 
-In showCo, you can pause photo rotation, hide the current photo, or choose
-the next one. The slate freezes photo and title timing. For control-client
-development, see the [RPC handler](../streamo/control.py).
+The slate freezes photo and title timing. Photo controls and review require
+the local streamO control client. The current showCo UI lacks these controls.
 
 The default credits say “Thank you for watching.” Override them with
 `[[closing_credits.pages]]`, specifying `text` or `image` and
@@ -189,11 +195,40 @@ The local room mix is independent.
 
 ### Audience uploads
 
-Set `image_approval_required = true` to review internet uploads in showCo
-before they appear. Incoming files and decisions live in `incoming/` under
+Set `image_approval_required = true` to hold uploads for review. Incoming
+files and decisions live in `incoming/` under
 the first trusted image directory. Keep that inbox outside the trusted list.
+Earlier filename-only approvals need fresh review. Replacing a photo with
+different content invalidates its decision.
 
-To host the upload page, deploy `web/foto.php` using
+On the streamO computer with a graphical desktop, run `uv run python` while
+the stream or preview is running. List photos and replace `incoming/photo.jpg`
+with one of the returned IDs.
+
+```python
+from base64 import b64decode
+from io import BytesIO
+from PIL import Image
+from reccy.protocol.rpc import Client
+from streamo.config import Streamo
+
+client = Client(Streamo.model_construct().control_endpoint)
+client.call('image_queue')
+photo = client.call('image_preview', id='incoming/photo.jpg')
+Image.open(BytesIO(b64decode(photo['data_url'].split(',')[1]))).show()
+```
+
+After inspecting the preview, enter the following command using `approved`
+or `rejected`. If the file changed, preview it again.
+
+```python
+client.call('image_review', id=photo['id'], revision=photo['revision'], decision='approved')
+```
+
+The deployment scripts target the `ax` account. The copy script sets
+`ax:ax` ownership. The Virtualmin script edits that user's PHP-FPM pool
+and uses `/home/ax/streamo-image-data`. On another host, install
+`web/foto.php` and configure the pool manually. For the `ax` host, use
 `scripts/copy-server.sh USER@HOST:DESTINATION` (add `--dry-run` to inspect
 the transfer). Configure the PHP-FPM pool with a private, writable
 `STREAMO_IMAGE_DATA_DIR` outside the document root and a random
@@ -211,7 +246,9 @@ token = "replace-with-the-room-token"
 
 Share the page with attendees using `?token=ROOM_TOKEN` in the URL. Anyone
 with that URL can upload. Use an empty data directory and a new token for
-the next show. A saved feed cursor prevents repeated downloads after restart.
+the next show. Changing the token alone resets the local cursor and fetches
+old server photos again. A damaged manifest or orphan JPEG stops uploads.
+Preserve the old directory and switch to a fresh directory and token.
 
 ## Prepare a visual bed
 
@@ -219,12 +256,18 @@ Use `uv run python -m scripts.preview_loops videos/*.mp4` to review loop
 points and `scripts.auto_loop` to find clips that may need a forward/backward
 loop. These two tools can move accepted loops to `loops/` and their source
 files to `originals/`. Use `scripts.loop_videos` to keep originals in place
-or `scripts.reencode_videos` to prepare smaller sources.
+or `scripts.reencode_videos` to prepare smaller sources. Keep loop sources,
+`loops/` and `originals/` on the same filesystem with hard links enabled.
+If interrupted, check both folders. Keep the original and move any incomplete
+pair aside before retrying. Existing destinations are never overwritten.
+Reversal buffers all decoded frames. A minute of 1080p30 can need over
+5 GiB, so use short clips.
 
 ```bash
 uv run python -m scripts.render \
   --inputs a-looped.mp4 b-looped.mp4 still.png \
   --output visual-bed.mp4 \
+  --width 1280 --height 720 --fps 30 \
   --duration 1h --seed 1234 --title-card title.md
 ```
 
@@ -232,8 +275,9 @@ The renderer crossfades between randomly selected scenes, animates stills,
 and can overlay an image or Markdown title. It begins and ends on black by
 default. Match render resolution and frame rate to the live output settings.
 
-Add `--plan-only` to print a repeatable TOML plan without rendering, or
-`--plan` to print it and render. Run a saved plan as the sole input with
+Add `--plan-only > visual-bed.toml` to save a repeatable plan without rendering.
+`--plan` also renders and mixes the schedule or progress into stdout.
+Run a saved plan as the sole input with
 `uv run python -m scripts.render --inputs visual-bed.toml`. Edits to a
 saved plan can use paths relative to its directory. Choose a new output
 path if the target already exists.

@@ -7,12 +7,14 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from http.client import HTTPResponse
 from pathlib import Path
 from typing import Protocol, Self, cast
 
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from .credentials import write_private_toml
+from .network import read_response
 from .provider_config import KickService, RtmpIngest, StreamMetadata
 
 KICK_API_URL = 'https://api.kick.com/public/v1'
@@ -59,9 +61,10 @@ def urllib_transport(request: KickRequest) -> tuple[int, bytes]:
     )
     try:
         with urllib.request.urlopen(url_request, timeout=10) as response:
-            return response.status, response.read()
+            return response.status, read_response(response)
     except urllib.error.HTTPError as error:
-        return error.code, error.read()
+        with error:
+            return error.code, read_response(cast(HTTPResponse, error.fp))
     except urllib.error.URLError as error:
         raise KickApiError(f'Kick API request failed: {error.reason}') from error
 
@@ -173,7 +176,7 @@ class KickApi:
             api_url=service.api_url,
         )
 
-    def prepare(self, metadata: StreamMetadata) -> tuple[RtmpIngest, dict[str, str]]:
+    def prepare(self, metadata: StreamMetadata) -> RtmpIngest:
         channel = self.channel()
         stream = object_mapping(channel.get('stream'), 'channel stream')
         server_url = string_value(stream, 'url')
@@ -190,7 +193,7 @@ class KickApi:
         )
         self.broadcaster_id = broadcaster_id
         self.update_metadata(metadata)
-        return ingest, {'broadcaster_id': str(broadcaster_id)}
+        return ingest
 
     def perform(self, command: str, payload: Mapping[str, object]) -> dict[str, object]:
         if command == 'update_stream_info':

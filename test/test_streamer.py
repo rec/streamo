@@ -6,6 +6,7 @@ from urllib.parse import quote, quote_plus, unquote_plus
 import pytest
 
 from streamo import composition, provider_config, providers, streamer
+from streamo.closing import DEFAULT_CREDITS, ClosingSequence
 from streamo.composition import (
     LOCAL_DISPLAY_URL,
     ffmpeg_command,
@@ -355,7 +356,7 @@ def test_preview_is_cleaned_up_when_command_building_fails() -> None:
     player.stdin.close.assert_called_once()
 
 
-def test_service_cleanup_runs_if_preparation_fails() -> None:
+def test_service_preparation_failure_records_incident() -> None:
     service = mock.Mock()
     service.prepare.side_effect = ValueError('bad preparation')
     controller = ControlController(RuntimeState())
@@ -368,7 +369,52 @@ def test_service_cleanup_runs_if_preparation_fails() -> None:
     assert result == 1
     assert controller.state.snapshot()['state'] == 'failed'
     assert controller.state.events_since(0)['events']
-    service.finish.assert_called_once()
+
+
+@pytest.mark.parametrize('stop', [False, True])
+def test_closing_stays_black_until_encoder_cleanup(tmp_path: Path, stop: bool) -> None:
+    closing = ClosingSequence(DEFAULT_CREDITS, tmp_path / 'closing.json')
+    controller = ControlController(RuntimeState(), closing=closing)
+    closing.start('show', now=100)
+    closing.black_written.set()
+    if stop:
+        controller.stop_requested.set()
+    encoder = mock.Mock(stdin=mock.Mock(), stderr=None)
+    encoder.poll.return_value = None
+    phases = []
+    with (
+        mock.patch.object(streamer.time, 'monotonic', return_value=109),
+        mock.patch.object(streamer.subprocess, 'Popen', return_value=encoder),
+        mock.patch.object(
+            streamer,
+            'close_encoder',
+            side_effect=lambda *args: phases.append(closing.snapshot()['phase']),
+        ),
+    ):
+        assert streamer.run_attempt(
+            _config(), controller, mock.Mock(), mock.Mock(), None, None, None, None
+        ) == (0, True)
+    assert phases == ['black']
+    assert closing.completed_here is not stop
+
+
+def test_broken_overlay_pipe_preserves_encoder_failure() -> None:
+    config = _config().model_copy(update={'live_overlays': True})
+    controller = ControlController(RuntimeState())
+    ffmpeg = mock.Mock(stdin=mock.Mock(), stderr=None)
+    ffmpeg.poll.side_effect = [None, 1]
+    ffmpeg.wait.return_value = 1
+    producer = streamer.LiveOverlays(config, set())
+    producer.frame = mock.Mock(side_effect=BrokenPipeError)
+    with (
+        mock.patch.object(streamer.subprocess, 'Popen', return_value=ffmpeg),
+        mock.patch.object(streamer.process, 'report_failed_command'),
+        mock.patch.object(streamer, 'close_encoder'),
+    ):
+        assert streamer.run_attempt(
+            config, controller, mock.Mock(), mock.Mock(), producer, None, None, None
+        ) == (1, False)
+    assert controller.state.snapshot()['publish_error'] == 'FFmpeg exited with 1'
 
 
 def test_dead_overlay_worker_fails_attempt_without_waiting_for_ffmpeg(
@@ -397,8 +443,36 @@ def test_dead_overlay_worker_fails_attempt_without_waiting_for_ffmpeg(
                 None,
                 None,
                 None,
-                lambda: None,
             )
+
+
+@pytest.mark.parametrize('progress', [False, True])
+def test_connected_twitch_socket_cannot_hide_stuck_encoder(progress: bool) -> None:
+    config = _config()
+    state = RuntimeState()
+    controller = ControlController(state)
+    service = providers.adapter_for(config.streaming_service)
+    output = ingest_output(config.streaming_service)
+    encoder = mock.Mock(stdin=mock.Mock(), stderr=None, pid=123)
+    encoder.poll.side_effect = [None, 0]
+    with (
+        mock.patch.object(streamer.time, 'monotonic', return_value=100) as clock,
+        mock.patch.object(streamer.sys, 'platform', 'linux'),
+        mock.patch.object(streamer.subprocess, 'Popen', return_value=encoder),
+        mock.patch.object(streamer, 'close_encoder'),
+        mock.patch.object(streamer, 'TwitchTransport') as transport,
+        mock.patch.object(streamer, 'check_internet_connection', return_value='Online'),
+    ):
+        state.begin_encoder_attempt()
+        if progress:
+            state.record_output_progress(1000)
+        clock.return_value = 130 if progress else 145
+        transport.return_value.connected = True
+        transport.return_value.failure.return_value = None
+        assert streamer.run_attempt(
+            config, controller, service, mock.Mock(), None, output, None, None
+        ) == (1, False)
+    assert 'Encoder output' in str(state.snapshot()['publish_error'])
 
 
 def test_twitch_transport_failure_supersedes_running_local_preview() -> None:
@@ -416,15 +490,18 @@ def test_twitch_transport_failure_supersedes_running_local_preview() -> None:
         mock.patch.object(streamer.subprocess, 'Popen', return_value=ffmpeg),
         mock.patch.object(streamer, 'close_encoder') as close_encoder,
         mock.patch.object(streamer, 'TwitchTransport') as transport,
+        mock.patch.object(
+            streamer, 'check_internet_connection', return_value='Offline'
+        ),
     ):
         transport.return_value.failure.return_value = 'Twitch ingest connection dropped'
         code, stopped = streamer.run_attempt(
-            config, controller, service, audio, None, output, None, None, lambda: None
+            config, controller, service, audio, None, output, None, None
         )
     assert code == 1 and not stopped
     assert (
         controller.state.snapshot()['publish_error']
-        == 'Twitch ingest connection dropped'
+        == 'Twitch ingest connection dropped. Offline'
     )
     close_encoder.assert_called_once()
     audio.attach_output.assert_called_with(None)
@@ -455,7 +532,6 @@ def test_failed_encoder_reports_the_network_cause_in_status() -> None:
             ingest_output(config.streaming_service),
             None,
             None,
-            lambda: None,
         )
     assert code == 1 and not stopped
     message = controller.state.snapshot()['publish_error']
@@ -702,6 +778,21 @@ def test_local_display_ignores_player_launch_failure(
     display.update()
 
     assert launches == 2
+
+
+def test_disconnect_reaps_slow_player_without_waiting(tmp_path: Path) -> None:
+    display = LocalDisplayController(RuntimeState(), tmp_path)
+    player = mock.Mock()
+    player.poll.return_value = None
+    display.player = player
+    with mock.patch.object(streamer.time, 'monotonic', return_value=100) as clock:
+        display.update()
+        player.terminate.assert_called_once()
+        player.wait.assert_not_called()
+        clock.return_value = 105
+        display.update()
+        player.kill.assert_called_once()
+        player.wait.assert_not_called()
 
 
 class FakePlayer:

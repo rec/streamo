@@ -41,6 +41,33 @@ def looped_path(video: Path) -> Path:
     return video.with_name(f'{video.stem}-looped{video.suffix}')
 
 
+def is_named_loop(video: Path) -> bool:
+    return video.stem.lower().endswith('-looped')
+
+
+def looped_output(video: Path) -> Path:
+    return video.parent / 'loops' / looped_path(video).name
+
+
+def archive_loop(video: Path, preview: Path) -> None:
+    """Keep both sources until both destination names are reserved."""
+    output = looped_output(video)
+    original = video.parent / 'originals' / video.name
+    output.parent.mkdir(exist_ok=True)
+    original.parent.mkdir(exist_ok=True)
+    output.hardlink_to(preview)
+    try:
+        original.hardlink_to(video)
+    except OSError:
+        if output.samefile(preview):
+            output.unlink()
+        raise
+    print(f'Moving original to {original}...')
+    if video.samefile(original):
+        video.unlink()
+    preview.unlink()
+
+
 def count_frames(video: Path) -> int:
     try:
         result = run_silent(
@@ -64,6 +91,13 @@ def count_frames(video: Path) -> int:
         sys.exit(f'{video}: could not determine video frame count')
     if count <= 0:
         sys.exit(f'{video}: video frame count must be positive')
+    if count >= 300:
+        print(
+            f'Warning: reversing {video} buffers all {count} decoded frames '
+            f'in memory (about {count * 1920 * 1080 * 1.5 / 2**30:.1f} GiB '
+            'at 1080p, more for larger frames).',
+            file=sys.stderr,
+        )
     return count
 
 

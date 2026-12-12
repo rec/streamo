@@ -78,7 +78,7 @@ class LiveOverlays:
         self.title_duration = config.title_duration
         self.title_fade = config.title_fade
         self.title = (
-            Image.fromarray(load_image(config.title_card, *self.working_size))
+            load_image(config.title_card, *self.working_size)
             if config.title_card is not None
             else None
         )
@@ -264,8 +264,10 @@ class LiveOverlays:
                         )
                     )
                     canvas.alpha_composite(visible_title, position)
-                if self.photos is not None:
-                    photo = Image.frombytes('RGBA', self.size, self.photos.frame())
+                if (
+                    self.photos is not None
+                    and (photo := self.photos.frame()) is not None
+                ):
                     canvas.alpha_composite(photo)
             photo_status = self.photos.snapshot() if self.photos is not None else None
             with self.lock:
@@ -315,9 +317,13 @@ class LiveOverlays:
     def mark_applied(self, visual: dict[str, object]) -> None:
         with self.lock:
             self.applied = visual
+            if self.closing is not None and visual.get('closing_phase') == 'black':
+                self.closing.black_written.set()
 
 
-def write_overlay_frames(stream: BinaryIO, producer: LiveOverlays) -> None:
+def write_overlay_frames(
+    stream: BinaryIO, producer: LiveOverlays, pipe_closed: threading.Event | None = None
+) -> None:
     deadline = time.monotonic()
     try:
         while True:
@@ -335,7 +341,8 @@ def write_overlay_frames(stream: BinaryIO, producer: LiveOverlays) -> None:
             deadline += 1 / producer.frame_rate
             time.sleep(max(0, deadline - time.monotonic()))
     except BrokenPipeError:
-        pass
+        if pipe_closed is not None:
+            pipe_closed.set()
     finally:
         stream.close()
 

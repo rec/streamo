@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol, Self, cast
 
-from .network import describe_twitch_connection_failure
+from .network import describe_twitch_connection_failure, read_response
 from .provider_config import TwitchService
 
 
@@ -36,7 +36,7 @@ def urllib_transport(request: TwitchRequest) -> tuple[int, bytes]:
     )
     try:
         with urllib.request.urlopen(urllib_request, timeout=10) as response:
-            return response.status, response.read()
+            return response.status, read_response(response)
     except urllib.error.HTTPError as error:
         if error.code in {401, 403}:
             message = (

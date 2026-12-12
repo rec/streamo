@@ -7,6 +7,7 @@ import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from http.client import HTTPResponse
 from pathlib import Path
 from typing import Protocol, Self, cast
 
@@ -16,6 +17,7 @@ from google.oauth2.credentials import Credentials
 from pydantic import BaseModel, SecretStr, ValidationError
 
 from .auth import YOUTUBE_SCOPE
+from .network import read_response
 from .provider_config import HlsPushIngest, RtmpIngest, StreamMetadata, YouTubeService
 
 YOUTUBE_API_URL = 'https://www.googleapis.com/youtube/v3'
@@ -72,9 +74,10 @@ def urllib_transport(request: YouTubeRequest) -> tuple[int, bytes]:
     )
     try:
         with urllib.request.urlopen(url_request, timeout=10) as response:
-            return response.status, response.read()
+            return response.status, read_response(response)
     except urllib.error.HTTPError as error:
-        return error.code, error.read()
+        with error:
+            return error.code, read_response(cast(HTTPResponse, error.fp))
     except urllib.error.URLError as error:
         raise YouTubeApiError(f'YouTube API request failed: {error.reason}') from error
 
@@ -102,10 +105,14 @@ class YouTubeApi:
 
     def prepare(
         self, service: YouTubeService, metadata: StreamMetadata
-    ) -> tuple[RtmpIngest | HlsPushIngest, dict[str, str]]:
+    ) -> YouTubeService:
         assert service.stream_id is not None
         assert service.broadcast_id is not None
         stream = self.resource('liveStreams', service.stream_id, 'cdn,status')
+        ingest = youtube_ingest(stream, service)
+        prepared = YouTubeService.model_validate(
+            {**service.model_dump(), 'ingest': ingest, 'metadata': metadata}
+        )
         broadcast = self.resource(
             'liveBroadcasts',
             service.broadcast_id,
@@ -121,10 +128,7 @@ class YouTubeApi:
                 'streamId': service.stream_id,
             },
         )
-        return youtube_ingest(stream, service), {
-            'stream_id': service.stream_id,
-            'broadcast_id': service.broadcast_id,
-        }
+        return prepared
 
     def update_metadata(
         self, service: YouTubeService, metadata: StreamMetadata
@@ -297,10 +301,8 @@ def youtube_ingest(
     ingestion_type = string_value(cdn, 'ingestionType')
     if ingestion_type == 'rtmp':
         address = string_value(
-            information,
-            'rtmpsIngestionAddress',
-            default=string_value(information, 'ingestionAddress'),
-        )
+            information, 'rtmpsIngestionAddress', default=''
+        ) or string_value(information, 'ingestionAddress')
         scheme = urllib.parse.urlsplit(address).scheme
         if scheme not in {'rtmp', 'rtmps'}:
             raise YouTubeApiError(f'Unsupported YouTube RTMP address {address}')

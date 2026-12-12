@@ -77,19 +77,11 @@ function upload_image(string $dataDirectory): void
         fclose($manifest);
         fail(500, 'The image feed cannot be locked.');
     }
-    $lastId = 0;
-    // Records contain only a numeric ID. The tail contains the final record.
-    $size = fstat($manifest)['size'];
-    $offset = max(0, $size - 128);
-    fseek($manifest, $offset);
-    if ($offset > 0) fgets($manifest);
-    while (($line = fgets($manifest)) !== false) {
-        $item = json_decode($line, true);
-        if (is_array($item) && isset($item['id']) && is_int($item['id'])) {
-            $lastId = max($lastId, $item['id']);
-        }
+    $id = next_image_id($manifest, $dataDirectory);
+    if ($id === null) {
+        fclose($manifest);
+        fail(500, 'The image feed needs repair before uploading.');
     }
-    $id = $lastId + 1;
     $target = sprintf('%s/%08d.jpg', $dataDirectory, $id);
     if (!move_uploaded_file($temporary, $target)) {
         flock($manifest, LOCK_UN);
@@ -97,7 +89,6 @@ function upload_image(string $dataDirectory): void
         fail(500, 'The photo could not be stored.');
     }
     chmod($target, 0640);
-    fseek($manifest, 0, SEEK_END);
     $record = json_encode(['id' => $id], JSON_UNESCAPED_SLASHES) . "\n";
     if (!append_manifest_record($manifest, $record, $target)) {
         flock($manifest, LOCK_UN);
@@ -110,6 +101,27 @@ function upload_image(string $dataDirectory): void
     header('Content-Type: application/json; charset=utf-8');
     header('Cache-Control: no-store');
     echo json_encode(['id' => $id]);
+}
+
+// Called under the manifest lock. Leave an interrupted upload intact for recovery.
+function next_image_id($manifest, string $directory): ?int
+{
+    $stat = fstat($manifest);
+    if ($stat === false) return null;
+    $size = $stat['size'];
+    $id = 1;
+    if ($size > 0) {
+        $length = min(128, $size);
+        if (fseek($manifest, -$length, SEEK_END) !== 0) return null;
+        $tail = fread($manifest, $length);
+        if ($tail === false || strlen($tail) !== $length || !str_ends_with($tail, "\n")) return null;
+        $lines = explode("\n", $tail);
+        $last = json_decode($lines[count($lines) - 2], true);
+        if (!is_int($last['id'] ?? null) || $last['id'] < 1 || $last['id'] === PHP_INT_MAX) return null;
+        $id = $last['id'] + 1;
+    }
+    if (fseek($manifest, 0, SEEK_END) !== 0) return null;
+    return file_exists(sprintf('%s/%08d.jpg', $directory, $id)) ? null : $id;
 }
 
 function append_manifest_record($manifest, string $record, string $target): bool

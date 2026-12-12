@@ -30,11 +30,6 @@ class ServiceCapability(StrEnum):
     MARKER = auto()
 
 
-class PreparedStream(BaseModel, frozen=True):
-    service: StreamingServiceConfiguration
-    remote_ids: dict[str, str] = Field(default_factory=dict)
-
-
 class FfmpegDestination(BaseModel, frozen=True):
     muxer: str
     url: str
@@ -100,11 +95,7 @@ class StreamingServiceAdapter(Protocol):
     service: StreamingServiceConfiguration
     capabilities: list[ServiceCapability]
 
-    def prepare(self, metadata: StreamMetadata) -> PreparedStream: ...
-
-    def output(self, prepared: PreparedStream) -> FfmpegOutput: ...
-
-    def publish(self, prepared: PreparedStream) -> None: ...
+    def prepare(self, metadata: StreamMetadata) -> FfmpegOutput: ...
 
     def update_metadata(self, metadata: StreamMetadata) -> None: ...
 
@@ -113,8 +104,6 @@ class StreamingServiceAdapter(Protocol):
     def perform(
         self, command: str, payload: Mapping[str, object]
     ) -> dict[str, object]: ...
-
-    def finish(self) -> None: ...
 
 
 class UnsupportedServiceOperation(ValueError):
@@ -126,16 +115,8 @@ class GenericServiceAdapter:
         self.service = service
         self.capabilities: list[ServiceCapability] = []
 
-    def prepare(self, metadata: StreamMetadata) -> PreparedStream:
-        return PreparedStream(
-            service=self.service.model_copy(update={'metadata': metadata})
-        )
-
-    def output(self, prepared: PreparedStream) -> FfmpegOutput:
-        return ingest_output(prepared.service)
-
-    def publish(self, prepared: PreparedStream) -> None:
-        pass
+    def prepare(self, metadata: StreamMetadata) -> FfmpegOutput:
+        return ingest_output(self.service.model_copy(update={'metadata': metadata}))
 
     def update_metadata(self, metadata: StreamMetadata) -> None:
         raise UnsupportedServiceOperation(
@@ -150,9 +131,6 @@ class GenericServiceAdapter:
         raise UnsupportedServiceOperation(
             f'{self.service.name} does not support {capability.value}'
         )
-
-    def finish(self) -> None:
-        pass
 
 
 class TwitchServiceAdapter(GenericServiceAdapter):
@@ -174,7 +152,7 @@ class TwitchServiceAdapter(GenericServiceAdapter):
                 ]
             )
 
-    def prepare(self, metadata: StreamMetadata) -> PreparedStream:
+    def prepare(self, metadata: StreamMetadata) -> FfmpegOutput:
         if self.twitch is not None:
             payload = twitch_metadata_payload(metadata)
             if payload:
@@ -232,16 +210,12 @@ class YouTubeServiceAdapter(GenericServiceAdapter):
                 ]
             )
 
-    def prepare(self, metadata: StreamMetadata) -> PreparedStream:
+    def prepare(self, metadata: StreamMetadata) -> FfmpegOutput:
         assert isinstance(self.service, YouTubeService)
         if self.youtube is None:
             return super().prepare(metadata)
-        ingest, remote_ids = self.youtube.prepare(self.service, metadata)
-        service = YouTubeService.model_validate(
-            {**self.service.model_dump(), 'ingest': ingest, 'metadata': metadata}
-        )
-        self.service = service
-        return PreparedStream(service=service, remote_ids=remote_ids)
+        self.service = self.youtube.prepare(self.service, metadata)
+        return ingest_output(self.service)
 
     def perform(self, command: str, payload: Mapping[str, object]) -> dict[str, object]:
         assert isinstance(self.service, YouTubeService)
@@ -269,10 +243,6 @@ class YouTubeServiceAdapter(GenericServiceAdapter):
         return RemoteStreamStatus(state=state, detail=detail)
 
 
-class FacebookServiceAdapter(GenericServiceAdapter):
-    pass
-
-
 class KickServiceAdapter(GenericServiceAdapter):
     def __init__(self, service: StreamingServiceConfiguration) -> None:
         from .kick_api import KickApi
@@ -289,16 +259,15 @@ class KickServiceAdapter(GenericServiceAdapter):
                 ]
             )
 
-    def prepare(self, metadata: StreamMetadata) -> PreparedStream:
+    def prepare(self, metadata: StreamMetadata) -> FfmpegOutput:
         assert isinstance(self.service, KickService)
         if self.kick is None:
             return super().prepare(metadata)
-        ingest, remote_ids = self.kick.prepare(metadata)
-        service = KickService.model_validate(
+        ingest = self.kick.prepare(metadata)
+        self.service = KickService.model_validate(
             {**self.service.model_dump(), 'ingest': ingest, 'metadata': metadata}
         )
-        self.service = service
-        return PreparedStream(service=service, remote_ids=remote_ids)
+        return ingest_output(self.service)
 
     def perform(self, command: str, payload: Mapping[str, object]) -> dict[str, object]:
         capability = command_capability(command)
@@ -320,18 +289,6 @@ class KickServiceAdapter(GenericServiceAdapter):
             return None
         state, detail = self.kick.health()
         return RemoteStreamStatus(state=state, detail=detail)
-
-
-class VimeoServiceAdapter(GenericServiceAdapter):
-    pass
-
-
-class LinkedInServiceAdapter(GenericServiceAdapter):
-    pass
-
-
-class IcecastServiceAdapter(GenericServiceAdapter):
-    pass
 
 
 def adapter_for(service: StreamingServiceConfiguration) -> StreamingServiceAdapter:
@@ -467,11 +424,11 @@ COMMAND_CAPABILITIES = {
 SERVICE_ADAPTERS: dict[str, type[GenericServiceAdapter]] = {
     'twitch': TwitchServiceAdapter,
     'youtube': YouTubeServiceAdapter,
-    'facebook': FacebookServiceAdapter,
+    'facebook': GenericServiceAdapter,
     'kick': KickServiceAdapter,
-    'vimeo': VimeoServiceAdapter,
-    'linkedin': LinkedInServiceAdapter,
-    'icecast': IcecastServiceAdapter,
+    'vimeo': GenericServiceAdapter,
+    'linkedin': GenericServiceAdapter,
+    'icecast': GenericServiceAdapter,
     'custom': GenericServiceAdapter,
 }
 

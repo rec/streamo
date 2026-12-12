@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-import shutil
 import sys
 import tempfile
-from math import isfinite
 from pathlib import Path
-from subprocess import CalledProcessError
-from typing import Annotated, cast
+from typing import Annotated
 
 import tyro
 from pydantic import BaseModel
 from reccy.runtime.process import run_silent
 
 from . import loop_videos
+from .media_output import probe_duration
 
 
 class PreviewLoops(BaseModel, frozen=True):
@@ -30,14 +28,16 @@ def main() -> None:
 
 
 def preview_loop(video: Path) -> None:
-    if is_named_loop(video):
+    if loop_videos.is_named_loop(video):
         print(f'Moving existing loop {video} into {loops_directory(video)}/')
         move_to_loops(video)
         return
     if not video.exists():
         sys.exit(f'{video} does not exist')
 
-    with tempfile.TemporaryDirectory(prefix='streamo-loop-test-') as directory:
+    with tempfile.TemporaryDirectory(
+        dir=video.parent, prefix='.streamo-loop-test-'
+    ) as directory:
         preview = Path(directory) / loop_videos.looped_path(video).name
         playback = Path(directory) / f'{preview.stem}-preview{preview.suffix}'
         print(f'Preparing playback preview for {video}...')
@@ -59,7 +59,7 @@ def preview_loop(video: Path) -> None:
                 print(f'Converting {video} into a temporary loop...')
                 write_loop(video, preview)
                 print(f'Moving accepted loop into {loops_directory(video)}/...')
-                accept_loop(video, preview)
+                loop_videos.archive_loop(video, preview)
                 return
             if answer == 'm':
                 print(f'Moving looping file into {loops_directory(video)}/...')
@@ -71,16 +71,8 @@ def preview_loop(video: Path) -> None:
             print('Please enter r, l, m, or return.', file=sys.stderr)
 
 
-def is_named_loop(video: Path) -> bool:
-    return video.stem.lower().endswith('-looped')
-
-
 def loops_directory(video: Path) -> Path:
     return video.parent / 'loops'
-
-
-def looped_output(video: Path) -> Path:
-    return loops_directory(video) / loop_videos.looped_path(video).name
 
 
 def move_to_loops(video: Path) -> Path:
@@ -93,7 +85,8 @@ def move_to_loops(video: Path) -> Path:
     target = loops / video.name
     if target.exists():
         sys.exit(f'{target} already exists')
-    shutil.move(video.as_posix(), target.as_posix())
+    target.hardlink_to(video)
+    video.unlink()
     return target
 
 
@@ -109,7 +102,7 @@ def play_preview(video: Path) -> None:
 
 
 def write_playback_preview(video: Path, output: Path) -> None:
-    run_silent(playback_preview_command(video, output, duration=duration(video)))
+    run_silent(playback_preview_command(video, output, duration=probe_duration(video)))
 
 
 def playback_preview_command(
@@ -154,43 +147,6 @@ def preview_command(video: Path) -> list[str]:
         '-autoexit',
         video.as_posix(),
     ]
-
-
-def duration(video: Path) -> float:
-    try:
-        result = run_silent(
-            [
-                'ffprobe',
-                '-v',
-                'error',
-                '-show_entries',
-                'format=duration',
-                '-of',
-                'default=nokey=1:noprint_wrappers=1',
-                video.as_posix(),
-            ],
-            text=True,
-        )
-        seconds = float(cast(str, result.stdout).strip())
-    except (CalledProcessError, OSError, ValueError):
-        sys.exit(f'{video}: could not determine video duration')
-    if not isfinite(seconds) or seconds <= 0:
-        sys.exit(f'{video}: video duration must be finite and positive')
-    return seconds
-
-
-def accept_loop(video: Path, preview: Path) -> None:
-    output = looped_output(video)
-    if output.exists():
-        sys.exit(f'{output} already exists')
-    output.parent.mkdir(exist_ok=True)
-    originals = video.parent / 'originals'
-    originals.mkdir(exist_ok=True)
-    target = originals / video.name
-    if target.exists():
-        sys.exit(f'{target} already exists')
-    shutil.move(preview.as_posix(), output.as_posix())
-    shutil.move(video.as_posix(), target.as_posix())
 
 
 if __name__ == '__main__':

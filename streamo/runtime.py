@@ -185,9 +185,15 @@ class RuntimeState:
             self.audio_error = error
 
     def set_remote_health(
-        self, health: dict[str, object] | None, error: str | None = None
+        self,
+        health: dict[str, object] | None,
+        error: str | None = None,
+        *,
+        attempt: int | None = None,
     ) -> None:
         with self._lock:
+            if attempt is not None and attempt != self.encoder_attempts:
+                return
             if error != self.remote_health_error:
                 if error is not None:
                     LOGGER.warning('Provider health query failed: %s', error)
@@ -223,10 +229,22 @@ class RuntimeState:
             self.output_time_us = 0
             self.state = 'starting'
             self.encoder_started_at = time.monotonic()
-            if self.service == 'twitch':
-                self.remote_health = None
-                self.remote_health_error = None
-                self.remote_health_updated_at = None
+            self.remote_health = None
+            self.remote_health_error = None
+            self.remote_health_updated_at = None
+            self.health_checked_at = self.encoder_started_at
+
+    def output_timeout(self, now: float, startup_timeout: float) -> str | None:
+        with self._lock:
+            if self.progress_updated is None:
+                if (
+                    self.encoder_started_at is not None
+                    and now - self.encoder_started_at >= startup_timeout
+                ):
+                    return 'Encoder output did not start'
+            elif now - self.progress_updated >= 30:
+                return 'Encoder output stopped advancing for 30 seconds'
+            return None
 
     def set_publish_requested(self, requested: bool) -> None:
         with self._lock:
@@ -237,6 +255,7 @@ class RuntimeState:
     def publish_failed(self, message: str, retry_delay: float | None) -> None:
         with self._lock:
             if message != self.publish_error:
+                LOGGER.error('Publishing failed: %s', message)
                 self._event('encoder', True, message)
             self.publish_error = self.last_publish_error = self.last_error = message
             self.next_retry_at = (
@@ -256,6 +275,7 @@ class RuntimeState:
             self.progress_updated = now
             self.last_output_progress_at = time.time()
             if self.publish_error is not None:
+                LOGGER.info('Encoder output resumed; provider delivery is separate')
                 self._event(
                     'encoder',
                     False,

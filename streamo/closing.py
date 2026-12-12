@@ -1,4 +1,4 @@
-"""A durable closing operation driven by the program's wall clock."""
+"""Durable wall timestamps and monotonic playback timing for closing credits."""
 
 import json
 import math
@@ -53,6 +53,10 @@ DEFAULT_CREDITS = ClosingCredits(
 )
 
 
+class ClosingFrameError(RuntimeError):
+    pass
+
+
 class ClosingSequence:
     def __init__(self, config: ClosingCredits | None, state_path: Path) -> None:
         self.config = config
@@ -61,6 +65,9 @@ class ClosingSequence:
         self.operation_id: str | None = None
         self.state = 'idle'
         self.started_at: float | None = None
+        self.started_monotonic: float | None = None
+        self.completed_here = False
+        self.black_written = threading.Event()
         self.black_started_at: float | None = None
         self.error: str | None = None
         self._load()
@@ -88,6 +95,9 @@ class ClosingSequence:
             self.operation_id = operation_id
             self.state = 'running'
             self.started_at = time.time() if now is None else now
+            self.started_monotonic = time.monotonic() if now is None else now
+            self.black_written.clear()
+            self.completed_here = False
             self.black_started_at = None
             self.error = None
             try:
@@ -95,15 +105,17 @@ class ClosingSequence:
             except OSError:
                 self.state = 'failed'
                 raise
-            return self._snapshot(self.started_at)
+            return self._snapshot(self.started_monotonic)
 
     def snapshot(self, *, now: float | None = None) -> dict[str, object]:
         with self.lock:
-            return self._snapshot(time.time() if now is None else now)
+            return self._snapshot(time.monotonic() if now is None else now)
 
     def _snapshot(self, now: float) -> dict[str, object]:
         elapsed = (
-            max(0.0, now - self.started_at) if self.started_at is not None else 0.0
+            max(0.0, now - self.started_monotonic)
+            if self.started_monotonic is not None
+            else 0.0
         )
         page, _, phase = self.visual(elapsed)
         return {
@@ -147,11 +159,13 @@ class ClosingSequence:
         with self.lock:
             if (
                 self.state != 'running'
-                or self.started_at is None
+                or self.started_monotonic is None
                 or self.config is None
             ):
                 return 1.0
-            elapsed = (time.time() if now is None else now) - self.started_at
+            elapsed = (
+                time.monotonic() if now is None else now
+            ) - self.started_monotonic
             progress = max(0.0, min(1.0, elapsed / (self.page_end_seconds + 2)))
             if self.config.audio_fade_curve == 'equal_power':
                 return math.cos(progress * math.pi / 2)
@@ -159,40 +173,49 @@ class ClosingSequence:
 
     def tick(self, *, now: float | None = None) -> bool:
         with self.lock:
-            if self.state != 'running' or self.started_at is None:
+            if self.state != 'running' or self.started_monotonic is None:
                 return False
-            current = time.time() if now is None else now
-            if (
-                self.black_started_at is None
-                and current >= self.started_at + self.page_end_seconds + 2
-            ):
-                self.black_started_at = current
+            elapsed = (
+                time.monotonic() if now is None else now
+            ) - self.started_monotonic
+            if self.black_started_at is None and self.black_written.is_set():
+                self.black_started_at = time.time() if now is None else now
                 self._save()
-            return current >= self.started_at + self.duration_seconds
+            if elapsed < self.duration_seconds:
+                return False
+            if self.black_started_at is None:
+                raise ClosingFrameError('Closing frame did not reach FFmpeg')
+            return True
 
     def complete(self) -> None:
+        # Keep rendering black until the encoder and its writer have stopped.
         with self.lock:
-            if self.state == 'running':
-                self.state = 'completed'
-                self._save()
+            self.state = 'completed'
+            self._save()
+            self.completed_here = True
 
-    def fail(self, error: str) -> None:
+    def fail(self, error: str) -> bool:
         with self.lock:
             if self.state == 'running':
                 self.state = 'failed'
                 self.error = error
                 self._save()
+                return True
+            return False
 
     def _load(self) -> None:
         try:
             value = json.loads(self.state_path.read_text())
         except FileNotFoundError:
             return
-        self.operation_id = value['operation_id']
-        self.state = value['state']
-        self.started_at = value['started_at']
-        self.black_started_at = value['black_started_at']
-        self.error = value['error']
+        try:
+            self.operation_id = value['operation_id']
+            self.state = value['state']
+            self.started_at = value['started_at']
+            self.black_started_at = value['black_started_at']
+            self.error = value['error']
+        except (KeyError, TypeError) as error:
+            raise ValueError('Invalid closing state') from error
         if self.state == 'running':
             self.state = 'failed'
             self.error = (
