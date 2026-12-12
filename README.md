@@ -5,7 +5,7 @@ to a live-streaming destination. It
 combines audio with a looping visual bed, title cards, participant photos, and
 an optional local HDMI display, or publishes audio-only to Icecast.
 
-Start with the [operator guide](doc/streamo.md) for installation, configuration,
+Start with the [operator guide](doc/index.md) for installation, configuration,
 preview, show control, uploads, authorization, and media preparation.
 Copy an example for [Twitch](examples/twitch.toml),
 [generic RTMPS](examples/generic-rtmps.toml), or [Icecast](examples/icecast.toml).
