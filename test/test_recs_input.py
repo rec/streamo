@@ -224,6 +224,7 @@ def test_recs_preflight_never_subscribes_or_probes_hardware(
         ('muted', 'warning'),
         ('disabled', 'fail'),
         ('busy', 'warning'),
+        ('broken', 'fail'),
     ],
 )
 def test_preflight_reports_intentional_pause_and_forwarding_availability(
@@ -235,6 +236,8 @@ def test_preflight_reports_intentional_pause_and_forwarding_availability(
         rpc_server.muted = True
     elif condition == 'disabled':
         rpc_server.enabled = False
+    elif condition == 'broken':
+        rpc_server.state = 'fault'
     else:
         rpc_server.state = 'connected'
     assert preflight.check_audio(config, probe_device=False)[0].status == expected

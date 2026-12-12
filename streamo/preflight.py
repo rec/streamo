@@ -10,13 +10,14 @@ import sounddevice
 import tyro
 from PIL import Image
 from pydantic import BaseModel, ValidationError, computed_field
+from reccy import checks
 from reccy.protocol import rpc
 
 from .composition import AUDIO_CODECS, VIDEO_CODECS
 from .config import Streamo
 from .daemon import load_config
 from .providers import ServiceCapability, adapter_for
-from .recs_input import RecsConnection
+from .recs_input import RecsConnection, RecsInspection
 from .twitch_api import TwitchApiError
 from .video_probe import VideoProbeError
 
@@ -199,6 +200,41 @@ def check_audio(config: Streamo, *, probe_device: bool) -> list[Check]:
     return checks
 
 
+def forwarding_results(inspection: RecsInspection) -> list[checks.Result]:
+    """Describe the inspected pair without subscribing or querying recs again."""
+    return [
+        checks.Result(
+            key=key,
+            outcome=checks.Outcome.passed if ok else checks.Outcome.failed,
+            detail=detail,
+        )
+        for key, ok, detail in [
+            (
+                'enabled',
+                inspection.enabled,
+                'Forwarding enabled'
+                if inspection.enabled
+                else 'Enable --forward-audio in recs',
+            ),
+            (
+                'unpaused',
+                not inspection.paused,
+                'Recording paused' if inspection.paused else 'Recording active',
+            ),
+            (
+                'unmuted',
+                not inspection.muted,
+                'Input muted' if inspection.muted else 'Input unmuted',
+            ),
+            (
+                'idle',
+                inspection.state == 'idle',
+                f'Forwarding state: {inspection.state}',
+            ),
+        ]
+    ]
+
+
 def check_recs_audio(config: Streamo) -> list[Check]:
     assert config.recs_input is not None
     connection = RecsConnection(config.recs_input)
@@ -228,20 +264,27 @@ def check_recs_audio(config: Streamo) -> list[Check]:
         f'{inspection.source}: {inspection.sample_rate} Hz, '
         f'channels {config.recs_input.channels}'
     )
-    if not inspection.enabled:
-        status, detail = 'fail', 'Enable --forward-audio in recs'
-    elif inspection.paused or inspection.muted:
-        status, detail = (
-            'warning',
-            detail + '; recs is intentionally paused or mic-muted',
+    required = ['enabled']
+    if not (inspection.paused or inspection.muted) and inspection.state not in {
+        'pending',
+        'connected',
+    }:
+        required.append('idle')
+    report = checks.Report(results=forwarding_results(inspection), required=required)
+    if report.failures:
+        failure = report.failures[0]
+        status = 'fail'
+        detail = (
+            failure.detail
+            if failure.key == 'enabled'
+            else detail + '; source is not available for forwarding'
         )
-    elif inspection.state in {'pending', 'connected'}:
-        status, detail = (
-            'warning',
-            detail + '; source is subscribed, a second client cannot attach',
-        )
-    elif inspection.state != 'idle':
-        status, detail = 'fail', detail + '; source is not available for forwarding'
+    elif report.warnings:
+        status = 'warning'
+        if report.warnings[0].key == 'idle':
+            detail += '; source is subscribed, a second client cannot attach'
+        else:
+            detail += '; recs is intentionally paused or mic-muted'
     return [
         Check(name='recs_input', status=status, detail=detail),
         Check(
