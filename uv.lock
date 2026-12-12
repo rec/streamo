@@ -7,11 +7,8 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-11-25T18:38:05.527831Z"
+exclude-newer = "2026-12-05T21:43:40.20078Z"
 exclude-newer-span = "P1W"
-
-[options.exclude-newer-package]
-ty = "2026-12-03T00:00:00Z"
 
 [[package]]
 name = "annotated-types"
@@ -373,8 +370,8 @@ wheels = [
 
 [[package]]
 name = "dvice"
-version = "0.2.0"
-source = { git = "https://github.com/rec/dvice.git?branch=main#d9fabcb9f1bbb8577f4507d5ae322618c73322c0" }
+version = "0.2.1"
+source = { git = "https://github.com/rec/dvice.git?branch=main#99ab772cf00b6eb528dca4b63fce6dedcbc54aab" }
 dependencies = [
     { name = "pydantic" },
     { name = "sounddevice" },
@@ -981,8 +978,8 @@ dependencies = [
 
 [[package]]
 name = "recs"
-version = "0.13.1"
-source = { git = "https://github.com/rec/recs.git?branch=main#092797963c5f27862425d5cd85d65f2a97e752fc" }
+version = "0.13.2"
+source = { git = "https://github.com/rec/recs.git?branch=main#ccd1ba12eb731346c85aab1782d57bb45154adfd" }
 dependencies = [
     { name = "dvice" },
     { name = "humanfriendly" },
