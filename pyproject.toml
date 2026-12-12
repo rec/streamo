@@ -1,6 +1,6 @@
 [project]
 name = "streamo"
-version = "0.2.0"
+version = "0.2.1"
 description = "🚰 Stream audio to all services 🚰"
 readme = "README.md"
 requires-python = ">=3.13"
@@ -16,7 +16,7 @@ dependencies = [
     "numpy",
     "pillow>=12.3.0",
     "pydantic>=2",
-    "reccy",
+    "reccy>=0.2.2",
     "recs",
     "sounddevice",
     "tyro",

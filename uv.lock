@@ -970,8 +970,8 @@ wheels = [
 
 [[package]]
 name = "reccy"
-version = "0.2.1"
-source = { git = "https://github.com/rec/reccy.git?branch=main#56b5cf8ad4922d197fe160e9ee9522126c72a8e5" }
+version = "0.2.2"
+source = { git = "https://github.com/rec/reccy.git?branch=main#4e5bf7117c5014c84d0f594bec2e97dbd3cd534d" }
 dependencies = [
     { name = "pint" },
     { name = "pydantic" },
@@ -1117,7 +1117,7 @@ wheels = [
 
 [[package]]
 name = "streamo"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "google-auth" },
