@@ -4,7 +4,16 @@
         <loc>https://rec.github.io/streamo/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/streamo/handover/</loc>
+        <loc>https://rec.github.io/streamo/audio/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/streamo/destinations/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/streamo/live/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/streamo/overlays/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/streamo/reference/streamo/</loc>
@@ -52,7 +61,7 @@
         <loc>https://rec.github.io/streamo/reference/streamo/kick_api/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/streamo/reference/streamo/media_assets/</loc>
+        <loc>https://rec.github.io/streamo/reference/streamo/managed/</loc>
       </url>
       <url>
         <loc>https://rec.github.io/streamo/reference/streamo/moderation/</loc>
@@ -85,9 +94,21 @@
         <loc>https://rec.github.io/streamo/reference/streamo/twitch_api/</loc>
       </url>
       <url>
+        <loc>https://rec.github.io/streamo/reference/streamo/twitch_transport/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/streamo/reference/streamo/video_probe/</loc>
+      </url>
+      <url>
         <loc>https://rec.github.io/streamo/reference/streamo/youtube_api/</loc>
       </url>
       <url>
-        <loc>https://rec.github.io/streamo/streamo/</loc>
+        <loc>https://rec.github.io/streamo/start/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/streamo/uploads/</loc>
+      </url>
+      <url>
+        <loc>https://rec.github.io/streamo/video/</loc>
       </url>
 </urlset>
