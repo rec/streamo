@@ -16,8 +16,8 @@ dependencies = [
     "numpy",
     "pillow>=12.3.0",
     "pydantic>=2",
-    "reccy>=0.2.2",
-    "recs>=0.13.2",
+    "reccy>=0.3.0",
+    "recs>=0.15.0",
     "sounddevice",
     "tyro",
 ]
@@ -46,8 +46,8 @@ addopts = "-n 4 --dist=loadfile"
 exclude-newer = "1 week"
 
 [tool.uv.sources]
-reccy = { git = "https://github.com/rec/reccy.git", branch = "main" }
-recs = { git = "https://github.com/rec/recs.git", branch = "main" }
+reccy = { git = "https://github.com/rec/reccy.git",  tag = "v0.3.0"}
+recs = { git = "https://github.com/rec/recs.git",  tag = "v0.15.0"}
 
 [tool.ruff]
 line-length = 88
