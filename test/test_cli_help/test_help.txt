@@ -1,5 +1,5 @@
 $ streamo --help
-usage: streamo [-h] [OPTIONS]
+usage: streamo [-h] [OPTIONS] [{run,preview,validate,install,uninstall,start,stop,restart,status}]
 
 Capture and publish a stereo pair with streamO.
 
@@ -22,7 +22,7 @@ Use `streamo daemon ACTION` to manage the background service, or
 
 
 $ streamo auth --help
-usage: streamo [-h] [OPTIONS]
+usage: streamo [-h] [OPTIONS] {youtube}
 
 Authorize YouTube. For Kick, use `streamo auth kick --help`.
 
@@ -44,7 +44,7 @@ Authorize YouTube. For Kick, use `streamo auth kick --help`.
 
 
 $ streamo daemon --help
-usage: streamo [-h] [OPTIONS]
+usage: streamo [-h] [OPTIONS] [{run,preview,validate,install,uninstall,start,stop,restart,status}]
 
 Capture and publish a stereo pair with streamO.
 

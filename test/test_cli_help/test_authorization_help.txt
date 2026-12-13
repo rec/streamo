@@ -1,5 +1,5 @@
 $ streamo auth --help
-usage: streamo auth [-h] [OPTIONS]
+usage: streamo auth [-h] [OPTIONS] {youtube}
 
 Authorize YouTube. For Kick, use `streamo auth kick --help`.
 
