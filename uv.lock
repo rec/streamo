@@ -9,7 +9,7 @@ resolution-markers = [
 ]
 
 [options]
-exclude-newer = "2026-12-06T11:26:10.793301Z"
+exclude-newer = "2026-12-06T11:26:49.529238Z"
 exclude-newer-span = "P1W"
 
 [[package]]
@@ -1219,7 +1219,7 @@ wheels = [
 
 [[package]]
 name = "streamo"
-version = "0.2.1"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "google-auth" },
