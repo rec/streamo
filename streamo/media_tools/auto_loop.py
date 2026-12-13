@@ -26,7 +26,7 @@ class AutoLoop(BaseModel, frozen=True):
 
 
 def main() -> None:
-    options = tyro.cli(AutoLoop)
+    options = tyro.cli(AutoLoop, prog='python -m streamo.media_tools.auto_loop')
     for video in options.videos:
         auto_loop(video, threshold=options.threshold)
 

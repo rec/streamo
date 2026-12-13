@@ -44,8 +44,8 @@ class DaemonOptions(BaseModel, frozen=True):
     managed: bool = False
 
 
-def main(argv: list[str] | None = None) -> int:
-    options = tyro.cli(DaemonOptions, args=argv)
+def main(argv: list[str] | None = None, *, prog: str = 'streamo daemon') -> int:
+    options = tyro.cli(DaemonOptions, prog=prog, args=argv)
     return run(options)
 
 

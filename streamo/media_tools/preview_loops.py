@@ -22,7 +22,7 @@ class PreviewLoops(BaseModel, frozen=True):
 
 
 def main() -> None:
-    options = tyro.cli(PreviewLoops)
+    options = tyro.cli(PreviewLoops, prog='python -m streamo.media_tools.preview_loops')
     for video in options.videos:
         preview_loop(video)
 

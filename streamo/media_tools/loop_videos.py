@@ -18,7 +18,7 @@ class LoopVideos(BaseModel, frozen=True):
 
 
 def main() -> None:
-    options = tyro.cli(LoopVideos)
+    options = tyro.cli(LoopVideos, prog='python -m streamo.media_tools.loop_videos')
     for video in options.videos:
         loop_video(video)
 

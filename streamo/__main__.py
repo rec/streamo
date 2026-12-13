@@ -12,8 +12,8 @@ def main(argv: list[str] | None = None) -> int:
     if arguments[:1] == ['auth']:
         return auth.main(arguments[1:])
     if arguments[:1] == ['daemon']:
-        arguments = arguments[1:]
-    return daemon.main(arguments)
+        return daemon.main(arguments[1:])
+    return daemon.main(arguments, prog='streamo')
 
 
 if __name__ == '__main__':

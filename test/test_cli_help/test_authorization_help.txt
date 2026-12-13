@@ -21,7 +21,7 @@ Authorize YouTube. For Kick, use `streamo auth kick --help`.
 
 
 $ streamo auth kick --help
-usage: streamo auth [-h] [OPTIONS]
+usage: streamo auth kick [-h] [OPTIONS]
 
  options
  --------------------------------------------------------------------

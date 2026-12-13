@@ -90,10 +90,10 @@ class KickCallbackHandler(BaseHTTPRequestHandler):
 
 def main(argv: list[str] | None = None) -> int:
     if argv is not None and argv[:1] == ['kick']:
-        options = tyro.cli(KickAuthOptions, args=argv[1:])
+        options = tyro.cli(KickAuthOptions, prog='streamo auth kick', args=argv[1:])
         authorize_kick(options)
         return 0
-    options = tyro.cli(AuthOptions, args=argv)
+    options = tyro.cli(AuthOptions, prog='streamo auth', args=argv)
     authorize_youtube(options)
     return 0
 

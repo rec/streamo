@@ -54,7 +54,7 @@ class PreflightOptions(BaseModel, frozen=True):
 
 
 def main(argv: list[str] | None = None) -> int:
-    options = tyro.cli(PreflightOptions, args=argv)
+    options = tyro.cli(PreflightOptions, prog='streamo preflight', args=argv)
     try:
         config = load_config(options.config)
     except (OSError, ValueError) as error:

@@ -560,7 +560,7 @@ def title_filter(
 
 
 def main() -> None:
-    render(tyro.cli(Render))
+    render(tyro.cli(Render, prog='python -m streamo.media_tools.render'))
 
 
 if __name__ == '__main__':

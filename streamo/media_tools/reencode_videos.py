@@ -28,7 +28,9 @@ class ReencodeVideos(BaseModel, frozen=True):
 
 
 def main() -> None:
-    options = tyro.cli(ReencodeVideos)
+    options = tyro.cli(
+        ReencodeVideos, prog='python -m streamo.media_tools.reencode_videos'
+    )
     reencode_files(
         options.videos,
         options.output_directory,
