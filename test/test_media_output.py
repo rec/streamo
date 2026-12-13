@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from scripts.media_output import new_media_output
-from scripts.reencode_videos import reencode_files
+from streamo.media_tools.media_output import new_media_output
+from streamo.media_tools.reencode_videos import reencode_files
 
 
 def test_failed_render_leaves_no_partial_output(tmp_path: Path) -> None:

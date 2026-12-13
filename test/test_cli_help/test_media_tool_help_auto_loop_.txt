@@ -1,5 +1,5 @@
-$ python -m scripts.auto_loop --help
-usage: python -m scripts.auto_loop [-h] [[PATH [PATH ...]]] [--threshold FLOAT]
+$ python -m streamo.media_tools.auto_loop --help
+usage: python -m streamo.media_tools.auto_loop [-h] [[PATH [PATH ...]]] [--threshold FLOAT]
 
 Render loops when sampled endpoints differ, then move sources to originals/.
 

@@ -1,5 +1,5 @@
-$ python -m scripts.loop_videos --help
-usage: python -m scripts.loop_videos [-h] [[PATH [PATH ...]]]
+$ python -m streamo.media_tools.loop_videos --help
+usage: python -m streamo.media_tools.loop_videos [-h] [[PATH [PATH ...]]]
 
 Create forward/backward loops beside each source without replacing files.
 

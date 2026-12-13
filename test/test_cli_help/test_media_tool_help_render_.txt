@@ -1,5 +1,5 @@
-$ python -m scripts.render --help
-usage: python -m scripts.render [-h] [OPTIONS]
+$ python -m streamo.media_tools.render --help
+usage: python -m streamo.media_tools.render [-h] [OPTIONS]
 
  options
  --------------------------------------------------------------------------

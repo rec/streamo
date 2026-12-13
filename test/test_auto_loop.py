@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from scripts import auto_loop
+from streamo.media_tools import auto_loop
 
 
 def test_mean_difference_detects_visually_different_frames() -> None:

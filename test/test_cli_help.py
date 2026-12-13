@@ -4,8 +4,14 @@ from collections.abc import Callable
 import pytest
 from reccy.pytest_plugin import CliHelp
 
-from scripts import auto_loop, loop_videos, preview_loops, reencode_videos, render
 from streamo.__main__ import main
+from streamo.media_tools import (
+    auto_loop,
+    loop_videos,
+    preview_loops,
+    reencode_videos,
+    render,
+)
 
 
 def test_help(cli_help: CliHelp) -> None:

@@ -5,7 +5,7 @@ from types import ModuleType
 
 import pytest
 
-from scripts import loop_videos, media_output
+from streamo.media_tools import loop_videos, media_output
 
 
 @pytest.mark.parametrize(

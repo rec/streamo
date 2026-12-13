@@ -4,8 +4,8 @@ from unittest import mock
 
 import pytest
 
-from scripts import loop_videos
-from scripts.loop_videos import ffmpeg_command, looped_path
+from streamo.media_tools import loop_videos
+from streamo.media_tools.loop_videos import ffmpeg_command, looped_path
 
 
 def test_looped_path_adds_looped_before_suffix() -> None:

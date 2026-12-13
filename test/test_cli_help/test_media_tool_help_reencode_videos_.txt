@@ -1,5 +1,5 @@
-$ python -m scripts.reencode_videos --help
-usage: python -m scripts.reencode_videos [-h] PATH [[PATH [PATH ...]]] [--max-bitrate-kbps KBPS] [--source-ratio FLOAT]
+$ python -m streamo.media_tools.reencode_videos --help
+usage: python -m streamo.media_tools.reencode_videos [-h] PATH [[PATH [PATH ...]]] [--max-bitrate-kbps KBPS] [--source-ratio FLOAT]
 
 Write 720p H.264 mezzanine files, rejecting existing or duplicate outputs.
 

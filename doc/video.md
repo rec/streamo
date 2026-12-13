@@ -5,7 +5,7 @@ crossfades. These dimensions and frame rate match the default Twitch output.
 Choose an unused output filename.
 
 ```bash
-python -m scripts.render --inputs river.mp4 sky.png \
+python -m streamo.media_tools.render --inputs river.mp4 sky.png \
   --output visual-bed.mp4 --width 1280 --height 720 --fps 30
 ```
 
@@ -17,10 +17,10 @@ To save the scene order before rendering, append
 any files it names with relative paths. Render it with
 
 ```bash
-python -m scripts.render --inputs show.toml
+python -m streamo.media_tools.render --inputs show.toml
 ```
 
-To check loop points first, run `python -m scripts.preview_loops river.mp4`.
+To check loop points first, run `python -m streamo.media_tools.preview_loops river.mp4`.
 Accepting a loop can move the source to `originals/` and the loop to
 `loops/`. Use the new path when rendering. Keep reversed clips short.
 A minute of 1080p video at 30 fps can require over 5 GiB of memory.

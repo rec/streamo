@@ -8,8 +8,8 @@ import pytest
 import tyro
 from PIL import Image, ImageFont
 
-from scripts import render
-from scripts.render import (
+from streamo.media_tools import render
+from streamo.media_tools.render import (
     ffmpeg_command,
     filter_graph,
     format_time,
@@ -17,7 +17,7 @@ from scripts.render import (
     print_render_schedule,
     scene_start_times,
 )
-from scripts.render_plan import (
+from streamo.media_tools.render_plan import (
     BLACK,
     MAX_XFADE_DURATION,
     Media,
@@ -32,7 +32,7 @@ from scripts.render_plan import (
     timeline_duration,
     title_schedule,
 )
-from scripts.title_card import render_markdown_title_card
+from streamo.media_tools.title_card import render_markdown_title_card
 from streamo.provider_config import VideoEncoding
 from streamo.video_probe import VideoProbe, validate_cadence
 
@@ -223,6 +223,7 @@ def test_segmented_render_preserves_scene_timing(
     monkeypatch.setattr(render, 'MAX_RENDER_INPUTS', 4)
     render.execute_prepared_plan(segmented, plan)
 
+    assert config.output is not None and segmented.output is not None
     expected = decode_video_frames(config.output, width=160, height=90)
     actual = decode_video_frames(segmented.output, width=160, height=90)
     assert actual.shape == expected.shape
@@ -355,6 +356,7 @@ def test_segmented_render_preserves_title_across_segments(
     monkeypatch.setattr(render, 'MAX_RENDER_INPUTS', 6)
     render.execute_prepared_plan(segmented, plan)
 
+    assert config.output is not None and segmented.output is not None
     expected = decode_video_frames(config.output, width=160, height=90)
     actual = decode_video_frames(segmented.output, width=160, height=90)
     assert actual.shape == expected.shape

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from scripts import preview_loops
+from streamo.media_tools import preview_loops
 
 
 def test_playback_preview_command_uses_four_second_loop_boundary_window() -> None:

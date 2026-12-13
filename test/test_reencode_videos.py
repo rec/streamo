@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import tyro
 
-from scripts import reencode_videos
+from streamo.media_tools import reencode_videos
 
 
 def test_reencode_cli_accepts_bitrate_units() -> None:
